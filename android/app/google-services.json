@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "549524050484",
+    "project_id": "lovydateapp",
+    "storage_bucket": "lovydateapp.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:549524050484:android:3c6a7ee40b60a8b2b7b061",
+        "android_client_info": {
+          "package_name": "lovydate.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "549524050484-nprqfnr1np0hdv3e3k7c6lbhl5bn9pj5.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "lovydate.app",
+            "certificate_hash": "299070511fa2302e05b51cc61b5e14d5c683e7e3"
+          }
+        },
+        {
+          "client_id": "549524050484-j6ptn598gn4j0qiq46skr8qgo475c1r3.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA_kcu0Ma0IO-GfTqKdGY5YjT7Bx0GGn88"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "549524050484-j6ptn598gn4j0qiq46skr8qgo475c1r3.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
