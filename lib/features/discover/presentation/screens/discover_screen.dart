@@ -14,9 +14,7 @@ import '../../../profile/presentation/screens/user_profile_detail_screen.dart';
 import '../../data/discovery_repository.dart';
 import '../../models/discovery_candidate.dart';
 import '../../models/discovery_filters.dart';
-import '../../../compatibility/presentation/widgets/compatibility_badge.dart';
 import '../widgets/discovery_filter_sheet.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 
 class DiscoverScreen extends StatefulWidget {
   final DiscoveryRepository? discoveryRepository;
@@ -46,7 +44,6 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   bool _hasAppliedFilters = false;
   int _currentTabIndex = 0;
   int _cardIndex = 0;
-  int _candidateLoadRequestId = 0;
 
   bool _showGuidance = false;
   int _guidanceStep = 0; // 0: Filter, 1: Card, 2: Like Button
@@ -124,32 +121,16 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   }
 
   Future<void> _loadCandidates({DiscoveryFilters? filters}) async {
-    final requestId = ++_candidateLoadRequestId;
-
-    final selectedFilters = filters ?? (_hasAppliedFilters ? _filters : null);
-
-    if (!mounted) return;
-
     setState(() => _isLoading = true);
-
-    try {
-      final items = await _discoveryRepo.fetchFeed(filters: selectedFilters);
-
-      // Ignore responses from older requests.
-      if (!mounted || requestId != _candidateLoadRequestId) {
-        return;
-      }
-
+    final items = await _discoveryRepo.fetchFeed(
+      filters: filters ?? (_hasAppliedFilters ? _filters : null),
+    );
+    if (mounted) {
       setState(() {
         _candidates = items;
         _cardIndex = 0;
         _isLoading = false;
       });
-    } catch (_) {
-      // Only the latest request may update the loading state.
-      if (mounted && requestId == _candidateLoadRequestId) {
-        setState(() => _isLoading = false);
-      }
     }
   }
 
@@ -229,7 +210,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'Congratulations! ðŸŽ‰',
+              'Congratulations! 🎉',
               style: GoogleFonts.fredoka(
                 fontSize: 26,
                 fontWeight: FontWeight.w700,
@@ -271,16 +252,10 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                   ),
                   child: ClipOval(
                     child: _myProfile != null && _myProfile!.photos.isNotEmpty
-                        ? CachedNetworkImage(
-                            imageUrl: ApiConfig.resolveImageUrl(
-                              _myProfile!.photos.first,
-                            ),
+                        ? Image.network(
+                            ApiConfig.resolveImageUrl(_myProfile!.photos.first),
                             fit: BoxFit.cover,
-                            memCacheWidth: 240,
-                            fadeInDuration: const Duration(milliseconds: 150),
-                            placeholder: (_, _) =>
-                                Container(color: const Color(0xFFF3EDE8)),
-                            errorWidget: (_, _, _) => Container(
+                            errorBuilder: (_, _, _) => Container(
                               color: const Color(0xFFF3EDE8),
                               child: const Icon(
                                 Icons.person,
@@ -345,16 +320,10 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                   ),
                   child: ClipOval(
                     child: candidate.photos.isNotEmpty
-                        ? CachedNetworkImage(
-                            imageUrl: ApiConfig.resolveImageUrl(
-                              candidate.photos.first,
-                            ),
+                        ? Image.network(
+                            ApiConfig.resolveImageUrl(candidate.photos.first),
                             fit: BoxFit.cover,
-                            memCacheWidth: 240,
-                            fadeInDuration: const Duration(milliseconds: 150),
-                            placeholder: (_, _) =>
-                                Container(color: const Color(0xFFF3EDE8)),
-                            errorWidget: (_, _, _) => Container(
+                            errorBuilder: (_, _, _) => Container(
                               color: const Color(0xFFF3EDE8),
                               child: const Icon(
                                 Icons.person,
@@ -584,7 +553,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
             text: TextSpan(
               children: [
                 TextSpan(
-                  text: 'LÃ¶vy',
+                  text: 'Lövy',
                   style: GoogleFonts.fredoka(
                     fontSize: 26,
                     fontWeight: FontWeight.w700,
@@ -682,27 +651,12 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                     GestureDetector(
                       onTap: () => _openCandidateProfile(candidate),
                       child: photoUrl.isNotEmpty
-                          ? CachedNetworkImage(
-                              imageUrl: ApiConfig.resolveImageUrl(photoUrl),
+                          ? Image.network(
+                              ApiConfig.resolveImageUrl(photoUrl),
                               fit: BoxFit.cover,
-                              memCacheWidth: imageCacheWidth,
-                              fadeInDuration: const Duration(milliseconds: 150),
-                              placeholder: (context, url) => Container(
-                                color: const Color(0xFFF3EDE8),
-                                child: const Center(
-                                  child: SizedBox(
-                                    width: 24,
-                                    height: 24,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      valueColor: AlwaysStoppedAnimation<Color>(
-                                        Color(0xFFFF6A2A),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              errorWidget: (context, url, error) => Container(
+                              cacheWidth: imageCacheWidth,
+                              filterQuality: FilterQuality.medium,
+                              errorBuilder: (ctx, err, stack) => Container(
                                 color: const Color(0xFFF3EDE8),
                                 child: const Center(
                                   child: Icon(
@@ -807,13 +761,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                               ],
                             ),
 
-                            if (candidate.compatibility?.isAvailable ==
-                                true) ...[
-                              const SizedBox(height: 6),
-                              CompatibilityBadge(
-                                result: candidate.compatibility,
-                              ),
-                            ],
+                            // 3rd line: Bio if added
                             if (candidate.bio.isNotEmpty) ...[
                               const SizedBox(height: 8),
                               Text(
@@ -1088,7 +1036,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                   arrowAlignment: Alignment.topLeft,
                   arrowIcon: Icons.arrow_upward_rounded,
                   stepNumber: '1 of 3',
-                  title: 'Filter Matches âš™ï¸',
+                  title: 'Filter Matches ⚙️',
                   desc:
                       'Tap here anytime to customize preferred age, distance, and gender preferences.',
                   onNext: () => setState(() => _guidanceStep = 1),
@@ -1214,7 +1162,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                   arrowAlignment: Alignment.topCenter,
                   arrowIcon: Icons.touch_app_rounded,
                   stepNumber: '2 of 3',
-                  title: 'Tap to View Profile ðŸ‘¤',
+                  title: 'Tap to View Profile 👤',
                   desc:
                       'Tap anywhere on the card to open their full profile with high-res photos, bio, passions, and lifestyle.',
                   onNext: () => setState(() => _guidanceStep = 2),
@@ -1257,10 +1205,10 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                   arrowAlignment: Alignment.bottomRight,
                   arrowIcon: Icons.arrow_downward_rounded,
                   stepNumber: '3 of 3',
-                  title: 'Send a Like â¤ï¸',
+                  title: 'Send a Like ❤️',
                   desc:
-                      'Tap â¤ï¸ to send an instant like. When you both like each other, you match instantly and chat unlocks!',
-                  nextButtonText: "Got it! Let's Go ðŸŽ‰",
+                      'Tap ❤️ to send an instant like. When you both like each other, you match instantly and chat unlocks!',
+                  nextButtonText: "Got it! Let's Go 🎉",
                   onNext: _dismissGuidance,
                   onSkip: _dismissGuidance,
                 ),
@@ -1278,7 +1226,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     required String stepNumber,
     required String title,
     required String desc,
-    String nextButtonText = 'Next âž”',
+    String nextButtonText = 'Next ➔',
     required VoidCallback onNext,
     required VoidCallback onSkip,
   }) {
