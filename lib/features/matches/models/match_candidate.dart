@@ -1,4 +1,5 @@
-import '../../../../core/network/api_config.dart';
+import '../../../core/network/api_config.dart';
+import '../../compatibility/models/compatibility_result.dart';
 
 class MatchCandidate {
   final String userId;
@@ -12,6 +13,7 @@ class MatchCandidate {
   final bool isOnline;
   final String? conversationId;
   final String? createdAt;
+  final CompatibilityResult? compatibility;
 
   const MatchCandidate({
     required this.userId,
@@ -25,6 +27,7 @@ class MatchCandidate {
     this.isOnline = false,
     this.conversationId,
     this.createdAt,
+    this.compatibility,
   });
 
   factory MatchCandidate.fromJson(Map<String, dynamic> json) {
@@ -32,7 +35,9 @@ class MatchCandidate {
       userId: json['userId']?.toString() ?? '',
       matchId: json['matchId']?.toString(),
       displayName: json['displayName']?.toString() ?? 'User',
-      age: json['age'] is int ? json['age'] : (int.tryParse(json['age']?.toString() ?? '') ?? 0),
+      age: json['age'] is int
+          ? json['age'] as int
+          : int.tryParse(json['age']?.toString() ?? '') ?? 0,
       city: json['city']?.toString() ?? '',
       countryCode: json['countryCode']?.toString() ?? '',
       photoUrl: ApiConfig.resolveImageUrl(json['photoUrl']?.toString()),
@@ -40,6 +45,9 @@ class MatchCandidate {
       isOnline: json['isOnline'] == true,
       conversationId: json['conversationId']?.toString(),
       createdAt: json['createdAt']?.toString(),
+      compatibility: json['compatibility'] == null
+          ? null
+          : CompatibilityResult.fromJson(json['compatibility']),
     );
   }
 }

@@ -7,6 +7,8 @@ import '../../../profile/data/profile_repository.dart';
 import '../../../profile/models/user_profile.dart';
 import '../../../profile/presentation/screens/user_profile_detail_screen.dart';
 import '../../models/match_candidate.dart';
+import '../../../compatibility/presentation/widgets/compatibility_badge.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 
 class MatchesSeeAllScreen extends StatefulWidget {
   final String title;
@@ -37,7 +39,8 @@ class _MatchesSeeAllScreenState extends State<MatchesSeeAllScreen> {
     final repo = widget.profileRepository ?? ProfileRepository();
     final profile = await repo.fetchUserProfile(candidate.userId);
     if (!mounted) return;
-    final targetProfile = profile ??
+    final targetProfile =
+        profile ??
         UserProfile(
           id: candidate.userId,
           displayName: candidate.displayName,
@@ -49,7 +52,8 @@ class _MatchesSeeAllScreenState extends State<MatchesSeeAllScreen> {
 
     final result = await UserProfileDetailScreen.show(context, targetProfile);
     if (!mounted) return;
-    final isDismissed = result == true ||
+    final isDismissed =
+        result == true ||
         (result is Map &&
             (result['action'] == 'block' ||
                 result['action'] == 'dislike' ||
@@ -69,7 +73,11 @@ class _MatchesSeeAllScreenState extends State<MatchesSeeAllScreen> {
         backgroundColor: Colors.white,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: AppColors.lovyText, size: 20),
+          icon: const Icon(
+            Icons.arrow_back_ios_new_rounded,
+            color: AppColors.lovyText,
+            size: 20,
+          ),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(
@@ -104,7 +112,9 @@ class _MatchesSeeAllScreenState extends State<MatchesSeeAllScreen> {
               itemCount: _candidates.length,
               itemBuilder: (ctx, idx) {
                 final candidate = _candidates[idx];
-                final resolvedUrl = ApiConfig.resolveImageUrl(candidate.photoUrl);
+                final resolvedUrl = ApiConfig.resolveImageUrl(
+                  candidate.photoUrl,
+                );
                 return GestureDetector(
                   onTap: () => _openCandidateProfile(candidate),
                   child: Container(
@@ -124,18 +134,39 @@ class _MatchesSeeAllScreenState extends State<MatchesSeeAllScreen> {
                         fit: StackFit.expand,
                         children: [
                           if (resolvedUrl.isNotEmpty)
-                            Image.network(
-                              resolvedUrl,
+                            CachedNetworkImage(
+                              imageUrl: resolvedUrl,
                               fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) => Container(
+                              memCacheWidth: 480,
+                              fadeInDuration: const Duration(milliseconds: 150),
+                              placeholder: (_, _) => Container(
                                 color: const Color(0xFFF3EDE8),
-                                child: const Icon(Icons.person, size: 40, color: Colors.grey),
+                                child: const Center(
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                      Color(0xFFFF6A2A),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              errorWidget: (_, _, _) => Container(
+                                color: const Color(0xFFF3EDE8),
+                                child: const Icon(
+                                  Icons.person,
+                                  size: 40,
+                                  color: Colors.grey,
+                                ),
                               ),
                             )
                           else
                             Container(
                               color: const Color(0xFFF3EDE8),
-                              child: const Icon(Icons.person, size: 40, color: Colors.grey),
+                              child: const Icon(
+                                Icons.person,
+                                size: 40,
+                                color: Colors.grey,
+                              ),
                             ),
                           Container(
                             decoration: BoxDecoration(
@@ -176,7 +207,11 @@ class _MatchesSeeAllScreenState extends State<MatchesSeeAllScreen> {
                                     ),
                                     if (candidate.isVerified) ...[
                                       const SizedBox(width: 4),
-                                      const Icon(Icons.verified_rounded, color: Color(0xFFFF6A2A), size: 14),
+                                      const Icon(
+                                        Icons.verified_rounded,
+                                        color: Color(0xFFFF6A2A),
+                                        size: 14,
+                                      ),
                                     ],
                                   ],
                                 ),
@@ -186,10 +221,20 @@ class _MatchesSeeAllScreenState extends State<MatchesSeeAllScreen> {
                                     candidate.city,
                                     style: GoogleFonts.plusJakartaSans(
                                       fontSize: 11.5,
-                                      color: Colors.white.withValues(alpha: 0.85),
+                                      color: Colors.white.withValues(
+                                        alpha: 0.85,
+                                      ),
                                     ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                                if (candidate.compatibility?.isAvailable ==
+                                    true) ...[
+                                  const SizedBox(height: 4),
+                                  CompatibilityBadge(
+                                    result: candidate.compatibility,
+                                    compact: true,
                                   ),
                                 ],
                               ],

@@ -1,4 +1,5 @@
-import '../../../../core/network/api_config.dart';
+import '../../../core/network/api_config.dart';
+import '../../compatibility/models/compatibility_result.dart';
 
 class DiscoveryCandidate {
   final String id;
@@ -11,6 +12,7 @@ class DiscoveryCandidate {
   final String bio;
   final List<String> photos;
   final List<String> interests;
+  final CompatibilityResult? compatibility;
 
   const DiscoveryCandidate({
     required this.id,
@@ -23,6 +25,7 @@ class DiscoveryCandidate {
     this.bio = '',
     required this.photos,
     required this.interests,
+    this.compatibility,
   });
 
   factory DiscoveryCandidate.fromJson(Map<String, dynamic> json) {
@@ -63,6 +66,9 @@ class DiscoveryCandidate {
       bio: json['bio']?.toString() ?? '',
       photos: photoUrls,
       interests: interestNames,
+      compatibility: json['compatibility'] == null
+          ? null
+          : CompatibilityResult.fromJson(json['compatibility']),
     );
   }
 }
