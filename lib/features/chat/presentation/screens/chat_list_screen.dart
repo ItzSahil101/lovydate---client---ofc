@@ -9,17 +9,20 @@ import '../../../auth/auth_routes.dart';
 import '../../data/chat_repository.dart';
 import '../../models/chat_conversation.dart';
 import 'chat_conversation_screen.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 
 class ChatListScreen extends StatefulWidget {
   final ChatRepository? chatRepository;
   final bool isEmbedded;
   final Function(int)? onTabSelected;
+  final bool isActive;
 
   const ChatListScreen({
     super.key,
     this.chatRepository,
     this.isEmbedded = false,
     this.onTabSelected,
+    this.isActive = true,
   });
 
   @override
@@ -35,24 +38,49 @@ class _ChatListScreenState extends State<ChatListScreen>
   StreamSubscription<AppEvent>? _eventSubscription;
   Timer? _refreshTimer;
   int _requestVersion = 0;
+  bool _isFetching = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _chatRepo = widget.chatRepository ?? ChatRepository();
-    _loadConversations();
+
+    if (widget.isActive) {
+      _loadConversations();
+      _startRefreshTimer();
+    }
+
     _eventSubscription = AppEvents.stream.listen((event) {
-      if (event == AppEvent.conversationsChanged ||
-          event == AppEvent.matchesChanged) {
+      if (event == AppEvent.conversationsChanged && widget.isActive) {
         _loadConversations(showLoader: false);
       }
     });
+  }
+
+  void _startRefreshTimer() {
+    _refreshTimer?.cancel();
+
     _refreshTimer = Timer.periodic(const Duration(seconds: 12), (_) {
-      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      if (mounted &&
+          widget.isActive &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
         _loadConversations(showLoader: false);
       }
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatListScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (!oldWidget.isActive && widget.isActive) {
+      _loadConversations(showLoader: false);
+      _startRefreshTimer();
+    } else if (oldWidget.isActive && !widget.isActive) {
+      _refreshTimer?.cancel();
+      _refreshTimer = null;
+    }
   }
 
   @override
@@ -65,25 +93,38 @@ class _ChatListScreenState extends State<ChatListScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed && widget.isActive) {
       _loadConversations(showLoader: false);
     }
   }
 
   Future<void> _loadConversations({bool showLoader = true}) async {
+    if (_isFetching || !widget.isActive) return;
+
+    _isFetching = true;
     final requestVersion = ++_requestVersion;
-    if (showLoader && mounted) setState(() => _isLoading = true);
-    final items = await _chatRepo.fetchConversations();
-    if (mounted && requestVersion == _requestVersion) {
-      setState(() {
-        _conversations = items;
-        _isLoading = false;
-      });
+
+    if (showLoader && mounted) {
+      setState(() => _isLoading = true);
+    }
+
+    try {
+      final items = await _chatRepo.fetchConversations();
+
+      if (mounted && requestVersion == _requestVersion) {
+        setState(() {
+          _conversations = items;
+          _isLoading = false;
+        });
+      }
+    } finally {
+      _isFetching = false;
     }
   }
 
   Widget _buildAvatarImage(String url) {
     final resolvedUrl = ApiConfig.resolveImageUrl(url);
+
     if (resolvedUrl.isEmpty) {
       return Container(
         color: const Color(0xFFF3EDE8),
@@ -92,10 +133,26 @@ class _ChatListScreenState extends State<ChatListScreen>
         ),
       );
     }
-    return Image.network(
-      resolvedUrl,
+
+    return CachedNetworkImage(
+      imageUrl: resolvedUrl,
       fit: BoxFit.cover,
-      errorBuilder: (_, _, _) => Container(
+      memCacheWidth: 180,
+      fadeInDuration: const Duration(milliseconds: 150),
+      placeholder: (context, url) => Container(
+        color: const Color(0xFFF3EDE8),
+        child: const Center(
+          child: SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFFF6A2A)),
+            ),
+          ),
+        ),
+      ),
+      errorWidget: (context, url, error) => Container(
         color: const Color(0xFFF3EDE8),
         child: const Center(
           child: Icon(Icons.person_rounded, color: Color(0xFFD6CDC7)),
@@ -210,7 +267,7 @@ class _ChatListScreenState extends State<ChatListScreen>
             ),
             children: const [
               TextSpan(
-                text: 'Lövy',
+                text: 'Lovy',
                 style: TextStyle(color: Color(0xFFFF6A2A)),
               ),
               TextSpan(
@@ -235,6 +292,7 @@ class _ChatListScreenState extends State<ChatListScreen>
             ),
           ),
         );
+
         if (wasBlocked == true && mounted) {
           setState(() {
             _conversations.removeWhere(
@@ -242,6 +300,7 @@ class _ChatListScreenState extends State<ChatListScreen>
             );
           });
         }
+
         _loadConversations();
       },
       borderRadius: BorderRadius.circular(16),
@@ -465,6 +524,7 @@ class _ChatListScreenState extends State<ChatListScreen>
           widget.onTabSelected!(index);
           return;
         }
+
         if (index == 0) {
           Navigator.of(context).pushReplacementNamed(AuthRoutes.discover);
         } else if (index == 1) {

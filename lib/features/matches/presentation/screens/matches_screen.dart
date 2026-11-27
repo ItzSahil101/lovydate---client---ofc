@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/network/api_config.dart';
@@ -18,6 +18,7 @@ class MatchesScreen extends StatefulWidget {
   final ProfileRepository? profileRepository;
   final bool isEmbedded;
   final Function(int)? onTabSelected;
+  final bool isActive;
 
   const MatchesScreen({
     super.key,
@@ -25,6 +26,7 @@ class MatchesScreen extends StatefulWidget {
     this.profileRepository,
     this.isEmbedded = false,
     this.onTabSelected,
+    this.isActive = true,
   });
 
   @override
@@ -42,12 +44,22 @@ class _MatchesScreenState extends State<MatchesScreen> {
   void initState() {
     super.initState();
     _profileRepo = widget.profileRepository ?? ProfileRepository();
-    _loadMatchesSummary();
+    if (widget.isActive) {
+      _loadMatchesSummary();
+    }
     _eventSubscription = AppEvents.stream.listen((event) {
-      if (event == AppEvent.matchesChanged) {
+      if (event == AppEvent.matchesChanged && widget.isActive) {
         _loadMatchesSummary(showLoader: false);
       }
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant MatchesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isActive && widget.isActive) {
+      _loadMatchesSummary();
+    }
   }
 
   @override
@@ -83,7 +95,8 @@ class _MatchesScreenState extends State<MatchesScreen> {
   void _openCandidateProfile(MatchCandidate candidate) async {
     final profile = await _profileRepo.fetchUserProfile(candidate.userId);
     if (!mounted) return;
-    final targetProfile = profile ??
+    final targetProfile =
+        profile ??
         UserProfile(
           id: candidate.userId,
           displayName: candidate.displayName,
@@ -95,7 +108,8 @@ class _MatchesScreenState extends State<MatchesScreen> {
 
     final result = await UserProfileDetailScreen.show(context, targetProfile);
     if (!mounted) return;
-    final isDismissed = result == true ||
+    final isDismissed =
+        result == true ||
         (result is Map &&
             (result['action'] == 'block' ||
                 result['action'] == 'dislike' ||
@@ -181,7 +195,9 @@ class _MatchesScreenState extends State<MatchesScreen> {
               child: _isLoading
                   ? const Center(
                       child: CircularProgressIndicator(
-                        valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFFF6A2A)),
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          Color(0xFFFF6A2A),
+                        ),
                       ),
                     )
                   : RefreshIndicator(
@@ -242,7 +258,10 @@ class _MatchesScreenState extends State<MatchesScreen> {
 
   Widget _buildTopBar() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: 10),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.lg,
+        vertical: 10,
+      ),
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border(
@@ -253,23 +272,13 @@ class _MatchesScreenState extends State<MatchesScreen> {
         ),
       ),
       child: Center(
-        child: RichText(
-          text: TextSpan(
-            style: GoogleFonts.fredoka(
-              fontSize: 28,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.5,
-            ),
-            children: const [
-              TextSpan(
-                text: 'Lövy',
-                style: TextStyle(color: Color(0xFFFF6A2A)),
-              ),
-              TextSpan(
-                text: 'Date',
-                style: TextStyle(color: Color(0xFFFF4124)),
-              ),
-            ],
+        child: Text(
+          'LovyDate',
+          style: GoogleFonts.fredoka(
+            fontSize: 28,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.5,
+            color: const Color(0xFFFF6A2A),
           ),
         ),
       ),
@@ -465,7 +474,9 @@ class _MatchesScreenState extends State<MatchesScreen> {
     required Color badgeColor,
   }) {
     final locationText = candidate.city.isNotEmpty
-        ? (candidate.countryCode.isNotEmpty ? '${candidate.city}, ${candidate.countryCode}' : candidate.city)
+        ? (candidate.countryCode.isNotEmpty
+              ? '${candidate.city}, ${candidate.countryCode}'
+              : candidate.city)
         : '';
 
     return GestureDetector(
@@ -535,7 +546,9 @@ class _MatchesScreenState extends State<MatchesScreen> {
                       children: [
                         Flexible(
                           child: Text(
-                            candidate.age > 0 ? '${candidate.displayName}, ${candidate.age}' : candidate.displayName,
+                            candidate.age > 0
+                                ? '${candidate.displayName}, ${candidate.age}'
+                                : candidate.displayName,
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 13,
                               fontWeight: FontWeight.w800,
@@ -547,7 +560,11 @@ class _MatchesScreenState extends State<MatchesScreen> {
                         ),
                         if (candidate.isVerified) ...[
                           const SizedBox(width: 3),
-                          const Icon(Icons.verified_rounded, color: Color(0xFFFF6A2A), size: 13),
+                          const Icon(
+                            Icons.verified_rounded,
+                            color: Color(0xFFFF6A2A),
+                            size: 13,
+                          ),
                         ],
                       ],
                     ),
@@ -614,7 +631,9 @@ class _MatchesScreenState extends State<MatchesScreen> {
                     width: 14,
                     height: 14,
                     decoration: BoxDecoration(
-                      color: candidate.isOnline ? const Color(0xFF2E7D32) : const Color(0xFF9E9E9E),
+                      color: candidate.isOnline
+                          ? const Color(0xFF2E7D32)
+                          : const Color(0xFF9E9E9E),
                       shape: BoxShape.circle,
                       border: Border.all(color: Colors.white, width: 2.2),
                     ),
@@ -678,7 +697,9 @@ class _MatchesScreenState extends State<MatchesScreen> {
 
   Widget _buildNavItem(int index, IconData icon, String label) {
     final isSelected = index == 1;
-    final color = isSelected ? const Color(0xFFFF6A2A) : const Color(0xFF757575);
+    final color = isSelected
+        ? const Color(0xFFFF6A2A)
+        : const Color(0xFF757575);
 
     return InkWell(
       onTap: () {
@@ -700,11 +721,7 @@ class _MatchesScreenState extends State<MatchesScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              icon,
-              color: color,
-              size: 24,
-            ),
+            Icon(icon, color: color, size: 24),
             const SizedBox(height: 3),
             Text(
               label,

@@ -7,6 +7,11 @@ import '../../../../core/widgets/image_viewer_screen.dart';
 import '../../../chat/models/chat_conversation.dart';
 import '../../../chat/presentation/screens/chat_conversation_screen.dart';
 import '../../models/user_profile.dart';
+import '../../data/profile_repository.dart';
+import '../../../compatibility/data/compatibility_repository.dart';
+import '../../../discover/models/discovery_candidate.dart';
+import '../../../discover/presentation/screens/compatibility_analysis_screen.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 
 class UserProfileDetailScreen extends StatefulWidget {
   final UserProfile profile;
@@ -34,6 +39,9 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
   bool _isMatch = false;
   String? _conversationId;
   bool _isActionLoading = false;
+  bool _isCompatibilityLoading = false;
+  final CompatibilityRepository _compatibilityRepository =
+      CompatibilityRepository();
 
   @override
   void initState() {
@@ -55,6 +63,60 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
         });
       }
     } catch (_) {}
+  }
+
+  Future<void> _openCompatibility() async {
+    final userId = widget.profile.userId.trim();
+
+    if (userId.isEmpty || _isCompatibilityLoading) return;
+
+    setState(() => _isCompatibilityLoading = true);
+
+    try {
+      final myProfile = await ProfileRepository().fetchMyProfile();
+
+      if (!mounted) return;
+
+      final candidate = DiscoveryCandidate(
+        id: userId,
+        displayName: widget.profile.displayName,
+        age: widget.profile.age,
+        city: widget.profile.city,
+        bio: widget.profile.bio,
+        photos: widget.profile.photos,
+        interests: widget.profile.interests,
+      );
+
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => CompatibilityAnalysisScreen(
+            myProfile: myProfile,
+            candidate: candidate,
+            repository: _compatibilityRepository,
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+            'Could not open compatibility analysis. Please try again.',
+          ),
+          behavior: SnackBarBehavior.floating,
+          action: SnackBarAction(
+            label: 'Retry',
+            textColor: const Color(0xFFFFB38E),
+            onPressed: _openCompatibility,
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isCompatibilityLoading = false);
+      }
+    }
   }
 
   IconData _getInterestIcon(String interest) {
@@ -81,7 +143,9 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
     if (lower.contains('food') || lower.contains('cook')) {
       return Icons.restaurant_outlined;
     }
-    if (lower.contains('pet') || lower.contains('dog') || lower.contains('cat')) {
+    if (lower.contains('pet') ||
+        lower.contains('dog') ||
+        lower.contains('cat')) {
       return Icons.pets_outlined;
     }
     return Icons.auto_awesome;
@@ -126,7 +190,7 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'To protect everyone\'s comfort and privacy, you can chat with ${widget.profile.displayName} once you both like each other! 💕',
+                    'To protect everyone\'s comfort and privacy, you can chat with ${widget.profile.displayName} once you both like each other! 💗',
                     textAlign: TextAlign.center,
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 14,
@@ -294,7 +358,7 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
             ),
             const SizedBox(height: 12),
             Text(
-              "It's a Match! 🎉",
+              "It's a Match! 💞",
               style: GoogleFonts.fredoka(
                 fontSize: 26,
                 fontWeight: FontWeight.w700,
@@ -479,7 +543,7 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
                       content: Text(
-                        'Report submitted. Thank you for keeping LövyDate safe.',
+                        'Report submitted. Thank you for keeping LovyDate safe.',
                       ),
                     ),
                   );
@@ -609,10 +673,16 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
                                 initialIndex: i,
                                 title: profile.displayName,
                               ),
-                              child: Image.network(
-                                ApiConfig.resolveImageUrl(photos[i]),
+                              child: CachedNetworkImage(
+                                imageUrl: ApiConfig.resolveImageUrl(photos[i]),
                                 fit: BoxFit.cover,
-                                errorBuilder: (_, _, _) => Container(
+                                memCacheWidth: 1080,
+                                fadeInDuration: const Duration(
+                                  milliseconds: 150,
+                                ),
+                                placeholder: (_, _) =>
+                                    const ColoredBox(color: Color(0xFFF3EDE8)),
+                                errorWidget: (_, _, _) => Container(
                                   color: const Color(0xFFF3EDE8),
                                   child: const Center(
                                     child: Icon(
@@ -1044,13 +1114,29 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
                                     const SizedBox(height: 8),
                                     ClipRRect(
                                       borderRadius: BorderRadius.circular(16),
-                                      child: Image.network(
-                                        ApiConfig.resolveImageUrl(
+                                      child: CachedNetworkImage(
+                                        imageUrl: ApiConfig.resolveImageUrl(
                                           post.photos.first,
                                         ),
                                         height: 180,
                                         width: double.infinity,
                                         fit: BoxFit.cover,
+                                        memCacheWidth: 720,
+                                        fadeInDuration: const Duration(
+                                          milliseconds: 150,
+                                        ),
+                                        placeholder: (_, _) => const ColoredBox(
+                                          color: Color(0xFFF3EDE8),
+                                        ),
+                                        errorWidget: (_, _, _) =>
+                                            const ColoredBox(
+                                              color: Color(0xFFF3EDE8),
+                                              child: Center(
+                                                child: Icon(
+                                                  Icons.image_rounded,
+                                                ),
+                                              ),
+                                            ),
                                       ),
                                     ),
                                   ],
@@ -1151,7 +1237,34 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
                   ),
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 8),
+              Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF0E7),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: IconButton(
+                  tooltip: 'View compatibility',
+                  onPressed: _isCompatibilityLoading
+                      ? null
+                      : _openCompatibility,
+                  icon: _isCompatibilityLoading
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Color(0xFFFF6A2A),
+                          ),
+                        )
+                      : const Icon(
+                          Icons.science_rounded,
+                          color: Color(0xFFFF6A2A),
+                          size: 26,
+                        ),
+                ),
+              ),
+              const SizedBox(width: 8),
               Container(
                 decoration: BoxDecoration(
                   color: _isLiked

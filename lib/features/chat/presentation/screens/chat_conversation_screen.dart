@@ -21,6 +21,7 @@ import '../../models/chat_conversation.dart';
 import '../../models/chat_message.dart';
 import '../widgets/chat_image_viewer.dart';
 import '../widgets/slide_to_reply.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 
 class ChatConversationScreen extends StatefulWidget {
   final ChatConversation conversation;
@@ -344,8 +345,15 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
 
     _recordingTimer?.cancel();
     _recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) {
-        setState(() => _recordingDuration += const Duration(seconds: 1));
+      if (!mounted) return;
+
+      setState(() {
+        _recordingDuration += const Duration(seconds: 1);
+      });
+
+      if (_recordingDuration.inSeconds >= 32) {
+        _recordingTimer?.cancel();
+        _stopAndSendVoiceRecording();
       }
     });
   }
@@ -365,6 +373,19 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
 
     final file = XFile(path);
     await _uploadAndSendFile(file, duration: _recordingDuration);
+  }
+
+  Future<void> _discardVoiceRecording() async {
+    _recordingTimer?.cancel();
+
+    await _audioRecorder.stop();
+
+    if (!mounted) return;
+
+    setState(() {
+      _isRecording = false;
+      _recordingDuration = Duration.zero;
+    });
   }
 
   // ── Upload helper ─────────────────────────────────────────────────────────
@@ -579,7 +600,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
                       content: Text(
-                        'Report submitted. Thank you for keeping LövyDate safe.',
+                        'Report submitted. Thank you for keeping LovyDate safe.',
                       ),
                     ),
                   );
@@ -600,23 +621,23 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
 
   Widget _buildAvatarImage(String url) {
     final resolvedUrl = ApiConfig.resolveImageUrl(url);
-    if (resolvedUrl.isEmpty) {
-      return Container(
-        color: const Color(0xFFF3EDE8),
-        child: const Center(
-          child: Icon(Icons.person_rounded, color: Color(0xFFD6CDC7)),
-        ),
-      );
-    }
-    return Image.network(
-      resolvedUrl,
-      fit: BoxFit.cover,
-      errorBuilder: (_, _, _) => Container(
-        color: const Color(0xFFF3EDE8),
-        child: const Center(
-          child: Icon(Icons.person_rounded, color: Color(0xFFD6CDC7)),
-        ),
+
+    Widget placeholder() => Container(
+      color: const Color(0xFFF3EDE8),
+      child: const Center(
+        child: Icon(Icons.person_rounded, color: Color(0xFFD6CDC7)),
       ),
+    );
+
+    if (resolvedUrl.isEmpty) return placeholder();
+
+    return CachedNetworkImage(
+      imageUrl: resolvedUrl,
+      fit: BoxFit.cover,
+      memCacheWidth: 120,
+      fadeInDuration: const Duration(milliseconds: 150),
+      placeholder: (_, _) => placeholder(),
+      errorWidget: (_, _, _) => placeholder(),
     );
   }
 
@@ -1127,7 +1148,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
   void _openImage(ChatMessage msg) {
     final ImageProvider provider = msg.id.startsWith('temp_') && !kIsWeb
         ? FileImage(File(msg.mediaUrl))
-        : NetworkImage(ApiConfig.resolveImageUrl(msg.mediaUrl));
+        : CachedNetworkImageProvider(ApiConfig.resolveImageUrl(msg.mediaUrl));
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ChatImageViewer(
@@ -1147,7 +1168,8 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
         msg.replyTo == null &&
         msg.type == 'text' &&
         _isOnlyEmoji(msg.content);
-    final isMediaOnly = !msg.isUnsent &&
+    final isMediaOnly =
+        !msg.isUnsent &&
         (msg.type == 'image' || msg.type == 'video') &&
         msg.content.isEmpty &&
         msg.replyTo == null;
@@ -1170,38 +1192,34 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
         decoration: emojiOnly || msg.isUnsent
             ? null
             : isMediaOnly
-                ? BoxDecoration(
-                    color: const Color(0xFFF0EBE5),
-                    borderRadius: BorderRadius.only(
-                      topLeft: const Radius.circular(20),
-                      topRight: const Radius.circular(20),
-                      bottomLeft:
-                          Radius.circular(!isMe && isLastInGroup ? 4 : 18),
-                      bottomRight:
-                          Radius.circular(isMe && isLastInGroup ? 4 : 18),
-                    ),
-                  )
-                : BoxDecoration(
-                    gradient: isMe
-                        ? const LinearGradient(
-                            colors: [Color(0xFFFF6A2A), Color(0xFFFF385C)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          )
-                        : null,
-                    color: isMe ? null : Colors.white,
-                    border: isMe
-                        ? null
-                        : Border.all(color: const Color(0xFFEDE5DE)),
-                    borderRadius: BorderRadius.only(
-                      topLeft: const Radius.circular(20),
-                      topRight: const Radius.circular(20),
-                      bottomLeft:
-                          Radius.circular(!isMe && isLastInGroup ? 4 : 18),
-                      bottomRight:
-                          Radius.circular(isMe && isLastInGroup ? 4 : 18),
-                    ),
-                  ),
+            ? BoxDecoration(
+                color: const Color(0xFFF0EBE5),
+                borderRadius: BorderRadius.only(
+                  topLeft: const Radius.circular(20),
+                  topRight: const Radius.circular(20),
+                  bottomLeft: Radius.circular(!isMe && isLastInGroup ? 4 : 18),
+                  bottomRight: Radius.circular(isMe && isLastInGroup ? 4 : 18),
+                ),
+              )
+            : BoxDecoration(
+                gradient: isMe
+                    ? const LinearGradient(
+                        colors: [Color(0xFFFF6A2A), Color(0xFFFF385C)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      )
+                    : null,
+                color: isMe ? null : Colors.white,
+                border: isMe
+                    ? null
+                    : Border.all(color: const Color(0xFFEDE5DE)),
+                borderRadius: BorderRadius.only(
+                  topLeft: const Radius.circular(20),
+                  topRight: const Radius.circular(20),
+                  bottomLeft: Radius.circular(!isMe && isLastInGroup ? 4 : 18),
+                  bottomRight: Radius.circular(isMe && isLastInGroup ? 4 : 18),
+                ),
+              ),
         clipBehavior: emojiOnly || msg.isUnsent ? Clip.none : Clip.antiAlias,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1383,11 +1401,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       final placeholder = Container(
         color: const Color(0xFFF0EBE5),
         child: const Center(
-          child: Icon(
-            Icons.image_outlined,
-            color: Color(0xFFBDBDBD),
-            size: 28,
-          ),
+          child: Icon(Icons.image_outlined, color: Color(0xFFBDBDBD), size: 28),
         ),
       );
       final resolvedNetworkUrl = ApiConfig.resolveImageUrl(msg.mediaUrl);
@@ -1419,33 +1433,13 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                       errorBuilder: (_, _, _) => placeholder,
                     )
                   else if (resolvedNetworkUrl.isNotEmpty)
-                    Image.network(
-                      resolvedNetworkUrl,
+                    CachedNetworkImage(
+                      imageUrl: resolvedNetworkUrl,
                       fit: BoxFit.cover,
-                      loadingBuilder: (context, child, loadingProgress) {
-                        if (loadingProgress == null) return child;
-                        return Container(
-                          color: const Color(0xFFF0EBE5),
-                          child: Center(
-                            child: SizedBox(
-                              width: 26,
-                              height: 26,
-                              child: CircularProgressIndicator(
-                                value:
-                                    loadingProgress.expectedTotalBytes != null
-                                        ? loadingProgress
-                                                .cumulativeBytesLoaded /
-                                            loadingProgress
-                                                .expectedTotalBytes!
-                                        : null,
-                                strokeWidth: 2.2,
-                                color: const Color(0xFFFF6A2A),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                      errorBuilder: (_, _, _) => placeholder,
+                      memCacheWidth: 720,
+                      fadeInDuration: const Duration(milliseconds: 150),
+                      placeholder: (_, _) => placeholder,
+                      errorWidget: (_, _, _) => placeholder,
                     )
                   else
                     placeholder,
@@ -1624,12 +1618,22 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                           size: 15,
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          'Recording ${_formatDuration(_recordingDuration)}',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontWeight: FontWeight.w700,
+                        Expanded(
+                          child: Text(
+                            'Recording ${_formatDuration(_recordingDuration)}',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontWeight: FontWeight.w700,
+                              color: Colors.red,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                        GestureDetector(
+                          onTap: _discardVoiceRecording,
+                          child: const Icon(
+                            Icons.delete_outline_rounded,
                             color: Colors.red,
-                            fontSize: 13,
+                            size: 21,
                           ),
                         ),
                       ],
@@ -1670,9 +1674,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                 ? 'Send voice message'
                 : 'Record voice message',
             icon: Icon(
-              _isRecording
-                  ? Icons.stop_circle_rounded
-                  : Icons.mic_none_rounded,
+              _isRecording ? Icons.stop_circle_rounded : Icons.mic_none_rounded,
               color: _isRecording ? Colors.red : const Color(0xFFFF6A2A),
               size: 26,
             ),

@@ -8,6 +8,7 @@ import '../../../../core/network/api_config.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../models/profile_draft.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 
 class Step3Photos extends StatefulWidget {
   final ProfileDraft draft;
@@ -28,7 +29,9 @@ class _Step3PhotosState extends State<Step3Photos> {
   int? _uploadingSlotIndex;
 
   void _addPhoto(BuildContext context, int slotIndex) {
-    if (slotIndex >= 6 || (slotIndex >= widget.draft.photos.length && widget.draft.photos.length >= 6)) {
+    if (slotIndex >= 6 ||
+        (slotIndex >= widget.draft.photos.length &&
+            widget.draft.photos.length >= 6)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Maximum 6 photos allowed.')),
       );
@@ -99,6 +102,7 @@ class _Step3PhotosState extends State<Step3Photos> {
     if (source == ImageSource.gallery) {
       final remaining = 6 - widget.draft.photos.length;
       List<XFile> pickedList = [];
+
       try {
         pickedList = await _picker.pickMultiImage(
           maxWidth: 1600,
@@ -106,32 +110,57 @@ class _Step3PhotosState extends State<Step3Photos> {
           imageQuality: 85,
           limit: remaining > 0 ? remaining : 6,
         );
-      } catch (_) {}
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not select photos: $error')),
+          );
+        }
+        return;
+      }
 
-      if (pickedList.isEmpty) return;
+      if (pickedList.isEmpty || !mounted) return;
 
       setState(() => _uploadingSlotIndex = slotIndex);
 
-      for (int i = 0; i < pickedList.length; i++) {
-        final file = pickedList[i];
+      final failures = <String>[];
+
+      for (final file in pickedList) {
         try {
           final response = await ApiClient().uploadPhoto(file);
+
           if (response.isSuccess && response.data != null) {
             final uploadedUrl = response.data!;
+
             widget.onDraftUpdated(() {
-              if (i == 0 && slotIndex < widget.draft.photos.length) {
-                widget.draft.photos[slotIndex] = uploadedUrl;
-              } else if (widget.draft.photos.length < 6) {
+              if (widget.draft.photos.length < 6) {
                 widget.draft.photos.add(uploadedUrl);
               }
             });
+          } else {
+            failures.add(
+              '${file.name}: ${response.errorMessage ?? "Upload failed"}',
+            );
           }
-        } catch (_) {}
+        } catch (error) {
+          failures.add('${file.name}: $error');
+        }
       }
 
       if (mounted) {
         setState(() => _uploadingSlotIndex = null);
+
+        if (failures.isNotEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '${failures.length} photo(s) failed. ${failures.first}',
+              ),
+            ),
+          );
+        }
       }
+
       return;
     }
 
@@ -212,29 +241,27 @@ class _Step3PhotosState extends State<Step3Photos> {
 
   Widget _buildImageWidget(String photoUrl) {
     final resolvedUrl = ApiConfig.resolveImageUrl(photoUrl);
-    if (resolvedUrl.startsWith('http://') || resolvedUrl.startsWith('https://')) {
-      return Image.network(
-        resolvedUrl,
+    if (resolvedUrl.startsWith('http://') ||
+        resolvedUrl.startsWith('https://')) {
+      return CachedNetworkImage(
+        imageUrl: resolvedUrl,
         fit: BoxFit.cover,
-        loadingBuilder: (ctx, child, progress) {
-          if (progress == null) return child;
-          return Container(
-            color: const Color(0xFFF3EDE8),
-            child: const Center(
-              child: SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  valueColor: AlwaysStoppedAnimation<Color>(
-                    AppColors.lovyOrange,
-                  ),
-                ),
+        memCacheWidth: 600,
+        fadeInDuration: const Duration(milliseconds: 150),
+        placeholder: (ctx, url) => Container(
+          color: const Color(0xFFF3EDE8),
+          child: const Center(
+            child: SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                valueColor: AlwaysStoppedAnimation<Color>(AppColors.lovyOrange),
               ),
             ),
-          );
-        },
-        errorBuilder: (ctx, err, stack) => Container(
+          ),
+        ),
+        errorWidget: (ctx, url, error) => Container(
           color: const Color(0xFFF3EDE8),
           child: const Center(
             child: Icon(

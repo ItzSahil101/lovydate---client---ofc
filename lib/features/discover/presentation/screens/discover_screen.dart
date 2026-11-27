@@ -8,6 +8,7 @@ import '../../../../core/theme/app_spacing.dart';
 import '../../../auth/auth_routes.dart';
 import '../../../chat/models/chat_conversation.dart';
 import '../../../chat/presentation/screens/chat_conversation_screen.dart';
+import '../../../compatibility/data/compatibility_repository.dart';
 import '../../../profile/data/profile_repository.dart';
 import '../../../profile/models/user_profile.dart';
 import '../../../profile/presentation/screens/user_profile_detail_screen.dart';
@@ -15,6 +16,7 @@ import '../../data/discovery_repository.dart';
 import '../../models/discovery_candidate.dart';
 import '../../models/discovery_filters.dart';
 import '../widgets/discovery_filter_sheet.dart';
+import 'compatibility_analysis_screen.dart';
 
 class DiscoverScreen extends StatefulWidget {
   final DiscoveryRepository? discoveryRepository;
@@ -38,12 +40,14 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     with SingleTickerProviderStateMixin {
   late final DiscoveryRepository _discoveryRepo;
   late final ProfileRepository _profileRepo;
+  late final CompatibilityRepository _compatibilityRepo;
   DiscoveryFilters _filters = const DiscoveryFilters();
   List<DiscoveryCandidate> _candidates = [];
   bool _isLoading = true;
   bool _hasAppliedFilters = false;
   int _currentTabIndex = 0;
   int _cardIndex = 0;
+  String? _loadingCompatibilityUserId;
 
   bool _showGuidance = false;
   int _guidanceStep = 0; // 0: Filter, 1: Card, 2: Like Button
@@ -56,6 +60,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     super.initState();
     _discoveryRepo = widget.discoveryRepository ?? DiscoveryRepository();
     _profileRepo = widget.profileRepository ?? ProfileRepository();
+    _compatibilityRepo = CompatibilityRepository();
 
     _pulseController = AnimationController(
       vsync: this,
@@ -210,7 +215,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'Congratulations! 🎉',
+              'Congratulations! ÃƒÆ’Ã‚Â°Ãƒâ€¦Ã‚Â¸Ãƒâ€¦Ã‚Â½ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â°',
               style: GoogleFonts.fredoka(
                 fontSize: 26,
                 fontWeight: FontWeight.w700,
@@ -549,26 +554,12 @@ class _DiscoverScreenState extends State<DiscoverScreen>
               ),
             ),
           ),
-          RichText(
-            text: TextSpan(
-              children: [
-                TextSpan(
-                  text: 'Lövy',
-                  style: GoogleFonts.fredoka(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFFFF4124),
-                  ),
-                ),
-                TextSpan(
-                  text: 'Date',
-                  style: GoogleFonts.fredoka(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFFFF6A2A),
-                  ),
-                ),
-              ],
+          Text(
+            'LovyDate',
+            style: GoogleFonts.fredoka(
+              fontSize: 26,
+              fontWeight: FontWeight.w700,
+              color: const Color(0xFFFF4124),
             ),
           ),
           IconButton(
@@ -783,11 +774,101 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                 ),
               ),
             ),
+            Positioned(
+              right: 18,
+              bottom: 104,
+              child: _buildCompatibilityButton(candidate),
+            ),
             Positioned(right: 12, bottom: 28, child: _buildRadiantLikeButton()),
           ],
         ),
       ),
     );
+  }
+
+  Widget _buildCompatibilityButton(DiscoveryCandidate candidate) {
+    final isLoading = _loadingCompatibilityUserId == candidate.id;
+
+    return Semantics(
+      button: true,
+      label: 'View compatibility',
+      child: GestureDetector(
+        onTap: isLoading ? null : () => _openCompatibility(candidate),
+        child: Container(
+          width: 50,
+          height: 50,
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF7F1),
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: const Color(0xFFFF6A2A).withValues(alpha: 0.75),
+              width: 1.5,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.18),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          alignment: Alignment.center,
+          child: isLoading
+              ? const SizedBox(
+                  width: 21,
+                  height: 21,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.3,
+                    color: Color(0xFFFF6A2A),
+                  ),
+                )
+              : const Icon(
+                  Icons.science_rounded,
+                  color: Color(0xFFFF6A2A),
+                  size: 25,
+                ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openCompatibility(DiscoveryCandidate candidate) async {
+    final userId = candidate.id.trim();
+
+    if (userId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Compatibility is unavailable for this profile.'),
+        ),
+      );
+      return;
+    }
+
+    if (_loadingCompatibilityUserId != null) return;
+
+    setState(() => _loadingCompatibilityUserId = userId);
+
+    try {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => CompatibilityAnalysisScreen(
+            myProfile: _myProfile,
+            candidate: candidate,
+            repository: _compatibilityRepo,
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open compatibility analysis.')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _loadingCompatibilityUserId = null);
+      }
+    }
   }
 
   Widget _buildSwipeBackground({
@@ -1036,7 +1117,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                   arrowAlignment: Alignment.topLeft,
                   arrowIcon: Icons.arrow_upward_rounded,
                   stepNumber: '1 of 3',
-                  title: 'Filter Matches ⚙️',
+                  title: 'Filter Matches',
                   desc:
                       'Tap here anytime to customize preferred age, distance, and gender preferences.',
                   onNext: () => setState(() => _guidanceStep = 1),
@@ -1162,7 +1243,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                   arrowAlignment: Alignment.topCenter,
                   arrowIcon: Icons.touch_app_rounded,
                   stepNumber: '2 of 3',
-                  title: 'Tap to View Profile 👤',
+                  title: 'View Their Profile',
                   desc:
                       'Tap anywhere on the card to open their full profile with high-res photos, bio, passions, and lifestyle.',
                   onNext: () => setState(() => _guidanceStep = 2),
@@ -1205,10 +1286,10 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                   arrowAlignment: Alignment.bottomRight,
                   arrowIcon: Icons.arrow_downward_rounded,
                   stepNumber: '3 of 3',
-                  title: 'Send a Like ❤️',
+                  title: 'Send a Like',
                   desc:
-                      'Tap ❤️ to send an instant like. When you both like each other, you match instantly and chat unlocks!',
-                  nextButtonText: "Got it! Let's Go 🎉",
+                      'Tap the like button to show interest. When you both like each other, you match and can start chatting!',
+                  nextButtonText: "Got it! Let's Go",
                   onNext: _dismissGuidance,
                   onSkip: _dismissGuidance,
                 ),
@@ -1226,7 +1307,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     required String stepNumber,
     required String title,
     required String desc,
-    String nextButtonText = 'Next ➔',
+    String nextButtonText = 'Next',
     required VoidCallback onNext,
     required VoidCallback onSkip,
   }) {

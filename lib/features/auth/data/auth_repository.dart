@@ -137,13 +137,19 @@ class HttpAuthRepository implements AuthRepository {
               firebaseCredential.user!.displayName,
         ),
       );
-    } on GoogleSignInException catch (error) {
+    } on GoogleSignInException catch (error, stackTrace) {
+      debugPrint('GOOGLE SIGN-IN ERROR CODE: ${error.code}');
+      debugPrint('GOOGLE SIGN-IN ERROR DESCRIPTION: ${error.description}');
+      debugPrint('GOOGLE SIGN-IN STACK: $stackTrace');
+
       switch (error.code) {
         case GoogleSignInExceptionCode.canceled:
           throw Exception('Google sign in was cancelled');
+
         case GoogleSignInExceptionCode.clientConfigurationError:
         case GoogleSignInExceptionCode.providerConfigurationError:
           throw Exception('Google sign in is not configured for this app yet');
+
         default:
           throw Exception(error.description ?? 'Google sign in failed');
       }

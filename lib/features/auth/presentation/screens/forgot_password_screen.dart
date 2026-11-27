@@ -174,7 +174,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     ),
                     children: const [
                       TextSpan(
-                        text: 'Lövy',
+                        text: 'Lovy',
                         style: TextStyle(color: Color(0xFFFF6A2A)),
                       ),
                       TextSpan(

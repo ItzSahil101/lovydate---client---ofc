@@ -10,6 +10,7 @@ import '../../../profile/data/profile_repository.dart';
 import '../../../profile/models/user_profile.dart';
 import '../../data/notification_repository.dart';
 import '../../models/notification_item.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 
 class NotificationsScreen extends StatefulWidget {
   final NotificationRepository? notificationRepository;
@@ -66,8 +67,9 @@ class _NotificationsScreenState extends State<NotificationsScreen>
     final success = await _repo.markAllAsRead();
     if (success && mounted) {
       setState(() {
-        _notifications =
-            _notifications.map((n) => n.copyWith(isRead: true)).toList();
+        _notifications = _notifications
+            .map((n) => n.copyWith(isRead: true))
+            .toList();
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -120,10 +122,9 @@ class _NotificationsScreenState extends State<NotificationsScreen>
 
   // ── Navigate to Feed tab ───────────────────────────────────────────────────
   void _navigateToFeed() {
-    Navigator.of(context).pushNamedAndRemoveUntil(
-      AuthRoutes.feed,
-      (route) => false,
-    );
+    Navigator.of(
+      context,
+    ).pushNamedAndRemoveUntil(AuthRoutes.feed, (route) => false);
   }
 
   // ── Fetch the post then show comments sheet ────────────────────────────────
@@ -218,78 +219,100 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                   child: isLoadingComments
                       ? const Center(
                           child: CircularProgressIndicator(
-                              color: Color(0xFFFF6A2A)),
+                            color: Color(0xFFFF6A2A),
+                          ),
                         )
                       : comments.isEmpty
-                          ? Center(
-                              child: Text(
-                                'No comments yet.\nBe the first to comment!',
-                                textAlign: TextAlign.center,
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 14,
-                                  color: const Color(0xFF8E8E93),
-                                  height: 1.4,
-                                ),
-                              ),
-                            )
-                          : ListView.separated(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 8),
-                              itemCount: comments.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(height: 12),
-                              itemBuilder: (_, idx) {
-                                final c = comments[idx];
-                                return Row(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
-                                  children: [
-                                    CircleAvatar(
-                                      radius: 16,
-                                      backgroundImage:
-                                          c.authorAvatar.isNotEmpty
-                                              ? NetworkImage(
-                                                  ApiConfig.resolveImageUrl(
-                                                      c.authorAvatar))
-                                              : null,
-                                      backgroundColor:
-                                          const Color(0xFFF3EDE8),
-                                      child: c.authorAvatar.isEmpty
-                                          ? const Icon(Icons.person,
-                                              size: 18,
-                                              color: Color(0xFFD6CDC7))
-                                          : null,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            c.authorName,
-                                            style: GoogleFonts.plusJakartaSans(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w700,
-                                              color: AppColors.lovyText,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            c.commentText,
-                                            style: GoogleFonts.plusJakartaSans(
-                                              fontSize: 13.5,
-                                              color: const Color(0xFF2C2C2C),
-                                              height: 1.35,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                );
-                              },
+                      ? Center(
+                          child: Text(
+                            'No comments yet.\nBe the first to comment!',
+                            textAlign: TextAlign.center,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 14,
+                              color: const Color(0xFF8E8E93),
+                              height: 1.4,
                             ),
+                          ),
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 8,
+                          ),
+                          itemCount: comments.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(height: 12),
+                          itemBuilder: (_, idx) {
+                            final c = comments[idx];
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                ClipOval(
+                                  child: SizedBox(
+                                    width: 32,
+                                    height: 32,
+                                    child: c.authorAvatar.isNotEmpty
+                                        ? CachedNetworkImage(
+                                            imageUrl: ApiConfig.resolveImageUrl(
+                                              c.authorAvatar,
+                                            ),
+                                            fit: BoxFit.cover,
+                                            memCacheWidth: 96,
+                                            fadeInDuration: const Duration(
+                                              milliseconds: 150,
+                                            ),
+                                            placeholder: (_, _) => Container(
+                                              color: const Color(0xFFF3EDE8),
+                                            ),
+                                            errorWidget: (_, _, _) => Container(
+                                              color: const Color(0xFFF3EDE8),
+                                              child: const Icon(
+                                                Icons.person,
+                                                size: 18,
+                                                color: Color(0xFFD6CDC7),
+                                              ),
+                                            ),
+                                          )
+                                        : Container(
+                                            color: const Color(0xFFF3EDE8),
+                                            child: const Icon(
+                                              Icons.person,
+                                              size: 18,
+                                              color: Color(0xFFD6CDC7),
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        c.authorName,
+                                        style: GoogleFonts.plusJakartaSans(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.lovyText,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        c.commentText,
+                                        style: GoogleFonts.plusJakartaSans(
+                                          fontSize: 13.5,
+                                          color: const Color(0xFF2C2C2C),
+                                          height: 1.35,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
                 ),
                 // Comment input
                 Padding(
@@ -307,11 +330,15 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                           decoration: InputDecoration(
                             hintText: 'Add a comment…',
                             hintStyle: const TextStyle(
-                                color: Color(0xFF8E8E93), fontSize: 14),
+                              color: Color(0xFF8E8E93),
+                              fontSize: 14,
+                            ),
                             filled: true,
                             fillColor: const Color(0xFFFBF6F2),
                             contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 16, vertical: 10),
+                              horizontal: 16,
+                              vertical: 10,
+                            ),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(22),
                               borderSide: BorderSide.none,
@@ -325,19 +352,20 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                               width: 24,
                               height: 24,
                               child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Color(0xFFFF6A2A)),
+                                strokeWidth: 2,
+                                color: Color(0xFFFF6A2A),
+                              ),
                             )
                           : IconButton(
-                              icon: const Icon(Icons.send_rounded,
-                                  color: Color(0xFFFF6A2A)),
+                              icon: const Icon(
+                                Icons.send_rounded,
+                                color: Color(0xFFFF6A2A),
+                              ),
                               onPressed: () async {
-                                final text =
-                                    commentController.text.trim();
+                                final text = commentController.text.trim();
                                 if (text.isEmpty) return;
                                 setSheetState(() => isSending = true);
-                                final newComment =
-                                    await _feedRepo.addComment(
+                                final newComment = await _feedRepo.addComment(
                                   post.id,
                                   text,
                                 );
@@ -398,8 +426,11 @@ class _NotificationsScreenState extends State<NotificationsScreen>
         backgroundColor: Colors.white,
         elevation: 0.5,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded,
-              color: Color(0xFF1E1E1E), size: 20),
+          icon: const Icon(
+            Icons.arrow_back_ios_new_rounded,
+            color: Color(0xFF1E1E1E),
+            size: 20,
+          ),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Row(
@@ -415,8 +446,7 @@ class _NotificationsScreenState extends State<NotificationsScreen>
             if (unreadCount > 0) ...[
               const SizedBox(width: 8),
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
                   gradient: const LinearGradient(
                     colors: [Color(0xFFFF7A28), Color(0xFFFF4124)],
@@ -457,9 +487,13 @@ class _NotificationsScreenState extends State<NotificationsScreen>
           indicatorColor: const Color(0xFFFF6A2A),
           indicatorWeight: 3,
           labelStyle: GoogleFonts.plusJakartaSans(
-              fontSize: 14, fontWeight: FontWeight.w700),
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+          ),
           unselectedLabelStyle: GoogleFonts.plusJakartaSans(
-              fontSize: 14, fontWeight: FontWeight.w600),
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
           tabs: const [
             Tab(text: 'All'),
             Tab(text: 'Mentions'),
@@ -469,7 +503,8 @@ class _NotificationsScreenState extends State<NotificationsScreen>
       ),
       body: _isLoading
           ? const Center(
-              child: CircularProgressIndicator(color: Color(0xFFFF6A2A)))
+              child: CircularProgressIndicator(color: Color(0xFFFF6A2A)),
+            )
           : TabBarView(
               controller: _tabController,
               children: [
@@ -501,8 +536,11 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                       color: Color(0xFFFFEBE3),
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.notifications_none_rounded,
-                        size: 38, color: Color(0xFFFF6A2A)),
+                    child: const Icon(
+                      Icons.notifications_none_rounded,
+                      size: 38,
+                      color: Color(0xFFFF6A2A),
+                    ),
                   ),
                   const SizedBox(height: 16),
                   Text(
@@ -589,17 +627,26 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                   ),
                   child: ClipOval(
                     child: item.senderAvatar.isNotEmpty
-                        ? Image.network(
-                            ApiConfig.resolveImageUrl(item.senderAvatar),
+                        ? CachedNetworkImage(
+                            imageUrl: ApiConfig.resolveImageUrl(
+                              item.senderAvatar,
+                            ),
                             fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => const Icon(
+                            memCacheWidth: 144,
+                            fadeInDuration: const Duration(milliseconds: 150),
+                            placeholder: (_, _) =>
+                                Container(color: const Color(0xFFF3EDE8)),
+                            errorWidget: (_, _, _) => const Icon(
                               Icons.person_rounded,
                               color: Color(0xFFD6CDC7),
                               size: 28,
                             ),
                           )
-                        : const Icon(Icons.person_rounded,
-                            color: Color(0xFFD6CDC7), size: 28),
+                        : const Icon(
+                            Icons.person_rounded,
+                            color: Color(0xFFD6CDC7),
+                            size: 28,
+                          ),
                   ),
                 ),
                 Positioned(
@@ -640,11 +687,10 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                         TextSpan(
                           text: item.message.startsWith(item.senderName)
                               ? item.message
-                                  .substring(item.senderName.length)
-                                  .trim()
+                                    .substring(item.senderName.length)
+                                    .trim()
                               : item.message,
-                          style:
-                              const TextStyle(fontWeight: FontWeight.w400),
+                          style: const TextStyle(fontWeight: FontWeight.w400),
                         ),
                       ],
                     ),
@@ -662,9 +708,13 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                       ),
                       if (actionHint.isNotEmpty) ...[
                         const SizedBox(width: 5),
-                        const Text('·',
-                            style: TextStyle(
-                                color: Color(0xFF8E8E93), fontSize: 11)),
+                        const Text(
+                          '·',
+                          style: TextStyle(
+                            color: Color(0xFF8E8E93),
+                            fontSize: 11,
+                          ),
+                        ),
                         const SizedBox(width: 5),
                         Text(
                           actionHint,
@@ -692,8 +742,11 @@ class _NotificationsScreenState extends State<NotificationsScreen>
               ),
             ),
             const SizedBox(width: 8),
-            Icon(Icons.chevron_right_rounded,
-                color: Colors.grey.shade400, size: 20),
+            Icon(
+              Icons.chevron_right_rounded,
+              color: Colors.grey.shade400,
+              size: 20,
+            ),
           ],
         ),
       ),
@@ -703,34 +756,30 @@ class _NotificationsScreenState extends State<NotificationsScreen>
   (IconData, Color, Color) _getTypeVisuals(String type) {
     switch (type) {
       case 'like':
-        return (
-          Icons.favorite_rounded,
-          Colors.white,
-          const Color(0xFFFF3B30)
-        );
+        return (Icons.favorite_rounded, Colors.white, const Color(0xFFFF3B30));
       case 'comment':
         return (
           Icons.chat_bubble_rounded,
           Colors.white,
-          const Color(0xFF007AFF)
+          const Color(0xFF007AFF),
         );
       case 'mention':
         return (
           Icons.alternate_email_rounded,
           Colors.white,
-          const Color(0xFFFF6A2A)
+          const Color(0xFFFF6A2A),
         );
       case 'match':
         return (
           Icons.local_fire_department_rounded,
           Colors.white,
-          const Color(0xFFFF2D55)
+          const Color(0xFFFF2D55),
         );
       default:
         return (
           Icons.notifications_rounded,
           Colors.white,
-          const Color(0xFFFF6A2A)
+          const Color(0xFFFF6A2A),
         );
     }
   }
@@ -778,7 +827,8 @@ class _UserProfilePreviewSheetState extends State<_UserProfilePreviewSheet> {
   Widget build(BuildContext context) {
     return Container(
       constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.75),
+        maxHeight: MediaQuery.of(context).size.height * 0.75,
+      ),
       decoration: const BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -786,12 +836,12 @@ class _UserProfilePreviewSheetState extends State<_UserProfilePreviewSheet> {
       child: _isLoading
           ? const Center(
               child: Padding(
-              padding: EdgeInsets.all(40),
-              child: CircularProgressIndicator(color: Color(0xFFFF6A2A)),
-            ))
+                padding: EdgeInsets.all(40),
+                child: CircularProgressIndicator(color: Color(0xFFFF6A2A)),
+              ),
+            )
           : SingleChildScrollView(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -814,22 +864,34 @@ class _UserProfilePreviewSheetState extends State<_UserProfilePreviewSheet> {
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           border: Border.all(
-                              color: const Color(0xFFFF7A28), width: 2.5),
+                            color: const Color(0xFFFF7A28),
+                            width: 2.5,
+                          ),
                         ),
                         child: ClipOval(
                           child: (_profile?.photos.isNotEmpty == true)
-                              ? Image.network(
-                                  ApiConfig.resolveImageUrl(
-                                      _profile!.photos.first),
+                              ? CachedNetworkImage(
+                                  imageUrl: ApiConfig.resolveImageUrl(
+                                    _profile!.photos.first,
+                                  ),
                                   fit: BoxFit.cover,
-                                  errorBuilder: (_, _, _) => const Icon(
+                                  memCacheWidth: 228,
+                                  fadeInDuration: const Duration(
+                                    milliseconds: 150,
+                                  ),
+                                  placeholder: (_, _) =>
+                                      Container(color: const Color(0xFFF3EDE8)),
+                                  errorWidget: (_, _, _) => const Icon(
                                     Icons.person_rounded,
                                     size: 40,
                                     color: Color(0xFFD6CDC7),
                                   ),
                                 )
-                              : const Icon(Icons.person_rounded,
-                                  size: 40, color: Color(0xFFD6CDC7)),
+                              : const Icon(
+                                  Icons.person_rounded,
+                                  size: 40,
+                                  color: Color(0xFFD6CDC7),
+                                ),
                         ),
                       ),
                       const SizedBox(width: 16),
@@ -852,8 +914,7 @@ class _UserProfilePreviewSheetState extends State<_UserProfilePreviewSheet> {
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
-                                if (_profile != null &&
-                                    _profile!.age > 0) ...[
+                                if (_profile != null && _profile!.age > 0) ...[
                                   const SizedBox(width: 6),
                                   Text(
                                     '${_profile!.age}',
@@ -870,8 +931,11 @@ class _UserProfilePreviewSheetState extends State<_UserProfilePreviewSheet> {
                               const SizedBox(height: 4),
                               Row(
                                 children: [
-                                  const Icon(Icons.location_on_outlined,
-                                      color: Color(0xFFFF6A2A), size: 14),
+                                  const Icon(
+                                    Icons.location_on_outlined,
+                                    color: Color(0xFFFF6A2A),
+                                    size: 14,
+                                  ),
                                   const SizedBox(width: 3),
                                   Text(
                                     _profile!.city,
@@ -890,12 +954,14 @@ class _UserProfilePreviewSheetState extends State<_UserProfilePreviewSheet> {
                   ),
                   if (_profile?.bio.isNotEmpty == true) ...[
                     const SizedBox(height: 18),
-                    Text('About',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.lovyText,
-                        )),
+                    Text(
+                      'About',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.lovyText,
+                      ),
+                    ),
                     const SizedBox(height: 6),
                     Text(
                       _profile!.bio,
@@ -908,12 +974,14 @@ class _UserProfilePreviewSheetState extends State<_UserProfilePreviewSheet> {
                   ],
                   if (_profile?.interests.isNotEmpty == true) ...[
                     const SizedBox(height: 18),
-                    Text('Interests',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.lovyText,
-                        )),
+                    Text(
+                      'Interests',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.lovyText,
+                      ),
+                    ),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
@@ -921,12 +989,13 @@ class _UserProfilePreviewSheetState extends State<_UserProfilePreviewSheet> {
                       children: _profile!.interests.map((it) {
                         return Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 6),
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
                           decoration: BoxDecoration(
                             color: const Color(0xFFFFF2EC),
                             borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                                color: const Color(0xFFFFDEC9)),
+                            border: Border.all(color: const Color(0xFFFFDEC9)),
                           ),
                           child: Text(
                             it,

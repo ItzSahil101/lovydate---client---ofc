@@ -119,7 +119,9 @@ class ApiClient {
 
   Future<bool> _probeConnection() async {
     await discoverActiveHost();
-    final uri = Uri.parse(ApiConfig.baseUrl.replaceAll('/api/v1', '/health/live'));
+    final uri = Uri.parse(
+      ApiConfig.baseUrl.replaceAll('/api/v1', '/health/live'),
+    );
     final response = await _client
         .get(uri)
         .timeout(const Duration(milliseconds: 1500));
@@ -275,6 +277,13 @@ class ApiClient {
 
   String? get accessToken => _accessToken;
 
+  String? get token => _accessToken;
+
+  bool get isAuthenticated =>
+      _accessToken != null &&
+      _accessToken!.isNotEmpty &&
+      !_isTokenExpired(_accessToken!);
+
   String? get currentUserId {
     final map = _tokenPayload(_accessToken);
     return map?['userId']?.toString() ??
@@ -392,7 +401,7 @@ class ApiClient {
       if (response.statusCode == 401 && retryOn401) {
         final refreshed = await _tryRefreshToken();
         if (refreshed) {
-          return get(path, queryParams: queryParams, retryOn401: false);
+          return await get(path, queryParams: queryParams, retryOn401: false);
         }
       }
 
@@ -425,7 +434,7 @@ class ApiClient {
       if (response.statusCode == 401 && retryOn401) {
         final refreshed = await _tryRefreshToken();
         if (refreshed) {
-          return post(
+          return await post(
             path,
             body: body,
             idempotencyKey: idempotencyKey,
@@ -459,7 +468,7 @@ class ApiClient {
       if (response.statusCode == 401 && retryOn401) {
         final refreshed = await _tryRefreshToken();
         if (refreshed) {
-          return put(path, body: body, retryOn401: false);
+          return await put(path, body: body, retryOn401: false);
         }
       }
 
@@ -488,7 +497,7 @@ class ApiClient {
       if (response.statusCode == 401 && retryOn401) {
         final refreshed = await _tryRefreshToken();
         if (refreshed) {
-          return patch(path, body: body, retryOn401: false);
+          return await patch(path, body: body, retryOn401: false);
         }
       }
 
@@ -517,7 +526,7 @@ class ApiClient {
       if (response.statusCode == 401 && retryOn401) {
         final refreshed = await _tryRefreshToken();
         if (refreshed) {
-          return delete(path, body: body, retryOn401: false);
+          return await delete(path, body: body, retryOn401: false);
         }
       }
 
@@ -561,11 +570,7 @@ class ApiClient {
       if (response.statusCode == 401 && retryOn401) {
         final refreshed = await _tryRefreshToken();
         if (refreshed) {
-          return uploadPhoto(
-            file,
-            forFeed: forFeed,
-            retryOn401: false,
-          );
+          return await uploadPhoto(file, forFeed: forFeed, retryOn401: false);
         }
       }
 
@@ -639,7 +644,11 @@ class ApiClient {
       if (response.statusCode == 401 && retryOn401) {
         final refreshed = await _tryRefreshToken();
         if (refreshed) {
-          return uploadChatMedia(file, duration: duration, retryOn401: false);
+          return await uploadChatMedia(
+            file,
+            duration: duration,
+            retryOn401: false,
+          );
         }
       }
       final dynamic decoded = jsonDecode(response.body);
@@ -672,16 +681,33 @@ class ApiClient {
 
   MediaType _imageMediaType(XFile file) {
     final declaredType = file.mimeType?.toLowerCase();
-    if (declaredType == 'image/jpeg' ||
-        declaredType == 'image/jpg' ||
-        declaredType == 'image/png' ||
-        declaredType == 'image/webp') {
-      return MediaType.parse(declaredType!);
+
+    const supportedTypes = {
+      'image/jpeg': 'jpeg',
+      'image/jpg': 'jpeg',
+      'image/png': 'png',
+      'image/webp': 'webp',
+      'image/gif': 'gif',
+      'image/tiff': 'tiff',
+      'image/tif': 'tiff',
+      'image/x-tiff': 'tiff',
+    };
+
+    final declaredSubtype = supportedTypes[declaredType];
+
+    if (declaredSubtype != null) {
+      return MediaType('image', declaredSubtype);
     }
 
     final name = (file.name.isNotEmpty ? file.name : file.path).toLowerCase();
+
     if (name.endsWith('.png')) return MediaType('image', 'png');
     if (name.endsWith('.webp')) return MediaType('image', 'webp');
+    if (name.endsWith('.gif')) return MediaType('image', 'gif');
+    if (name.endsWith('.tif') || name.endsWith('.tiff')) {
+      return MediaType('image', 'tiff');
+    }
+
     return MediaType('image', 'jpeg');
   }
 

@@ -16,7 +16,10 @@ import '../../../../core/widgets/lovy_primary_button.dart';
 import '../../../auth/auth_routes.dart';
 import '../../data/profile_repository.dart';
 import '../../models/user_profile.dart';
+import '../../../compatibility/data/compatibility_repository.dart';
+import '../../../compatibility/presentation/screens/compatibility_questionnaire_screen.dart';
 import 'blocked_accounts_screen.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 
 class ProfileScreen extends StatefulWidget {
   final ProfileRepository? profileRepository;
@@ -40,12 +43,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
   UserProfile _profile = const UserProfile(id: '', displayName: '', age: 0);
   bool _isLoading = true;
   bool _isUploadingPhoto = false;
+  bool _isCompatibilityComplete = false;
+  bool _isCompatibilityLoading = true;
+  final CompatibilityRepository _compatibilityRepository = CompatibilityRepository();
+
 
   @override
   void initState() {
     super.initState();
     _profileRepo = widget.profileRepository ?? ProfileRepository();
     _loadProfile();
+    _loadCompatibilityStatus();
   }
 
   Future<void> _loadProfile() async {
@@ -74,6 +82,108 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<void> _loadCompatibilityStatus() async {
+    try {
+      final result = await _compatibilityRepository.getMyAnswers();
+      if (!mounted) return;
+
+      setState(() {
+        _isCompatibilityComplete = result.isComplete;
+        _isCompatibilityLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isCompatibilityLoading = false);
+    }
+  }
+
+  Future<void> _openCompatibilityQuestionnaire() async {
+    final result = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => const CompatibilityQuestionnaireScreen(),
+      ),
+    );
+
+    if (result == true) {
+      await _loadCompatibilityStatus();
+    }
+  }
+
+  Widget _buildCompatibilitySection() {
+    final isComplete = _isCompatibilityComplete;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.lovyBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: AppColors.lovyOrange.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Icon(
+                  Icons.favorite_rounded,
+                  color: AppColors.lovyOrange,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  isComplete
+                      ? 'Your Preferences Are Set!'
+                      : 'Get to Know Me',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.lovyText,
+                  ),
+                ),
+              ),
+              if (isComplete)
+                const Icon(
+                  Icons.check_circle_rounded,
+                  color: AppColors.lovyOrange,
+                  size: 21,
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            isComplete
+                ? 'Your compatibility preferences are complete. You can update them anytime.'
+                : 'Share a little more about your personality and what matters to you in a connection.',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 13,
+              height: 1.5,
+              color: AppColors.lovyMuted,
+            ),
+          ),
+          const SizedBox(height: 16),
+          LovyPrimaryButton(
+            text: isComplete
+                ? 'Edit Your Preferences'
+                : 'Set Up Your Preferences',
+            icon: Icons.arrow_forward_rounded,
+            onPressed: _isCompatibilityLoading
+                ? null
+                : _openCompatibilityQuestionnaire,
+          ),
+        ],
+      ),
+    );
+  }
   Future<void> _pickAndAddPhoto(ImageSource source) async {
     if (_profile.photos.length >= 6) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -202,12 +312,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _deletePhoto(int index) async {
     if (index < 0 || index >= _profile.photos.length) return;
+
+    // Ensure at least 2 profile photos remain.
+    if (_profile.photos.length <= 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('At least 2 photos are required on your profile.'),
+        ),
+      );
+      return;
+    }
+
     final updated = List<String>.from(_profile.photos)..removeAt(index);
+
     final saved = await _profileRepo.updateMyProfile({'photos': updated});
+
     if (saved && mounted) {
       setState(() {
         _profile = _profile.copyWith(photos: updated);
       });
+
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Photo removed successfully.')),
       );
@@ -594,6 +718,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               });
                               if (mounted) {
                                 _loadProfile();
+    _loadCompatibilityStatus();
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(
                                     content: Text(
@@ -1091,6 +1216,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
                         await _profileRepo.updateMyProfile(patch);
                         _loadProfile();
+    _loadCompatibilityStatus();
                       },
                     ),
                     const SizedBox(height: AppSpacing.md),
@@ -1247,7 +1373,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
                   ),
                   subtitle: const Text(
-                    'Log in to another LövyDate profile',
+                    'Log in to another LovyDate profile',
                     style: TextStyle(color: Color(0xFF888888), fontSize: 12),
                   ),
                   trailing: const Icon(
@@ -1404,12 +1530,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 width: 44,
                                 height: 44,
                                 child: account.avatarUrl.isNotEmpty
-                                    ? Image.network(
-                                        ApiConfig.resolveImageUrl(
+                                    ? CachedNetworkImage(
+                                        imageUrl: ApiConfig.resolveImageUrl(
                                           account.avatarUrl,
                                         ),
                                         fit: BoxFit.cover,
-                                        errorBuilder: (_, _, _) => Container(
+                                        memCacheWidth: 132,
+                                        fadeInDuration: const Duration(
+                                          milliseconds: 150,
+                                        ),
+                                        placeholder: (_, _) => Container(
+                                          color: const Color(0xFFF3EDE8),
+                                        ),
+                                        errorWidget: (_, _, _) => Container(
                                           color: const Color(0xFFF3EDE8),
                                           child: const Icon(
                                             Icons.person,
@@ -1434,7 +1567,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   Text(
                                     account.displayName.isNotEmpty
                                         ? account.displayName
-                                        : 'Lövy User',
+                                        : 'Lovy User',
                                     style: GoogleFonts.plusJakartaSans(
                                       fontSize: 15,
                                       fontWeight: FontWeight.w700,
@@ -1834,11 +1967,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
         builder: (context, setSheetState) {
           Future<void> syncPrivacySettings() async {
             try {
-              await ApiClient().patch('/profiles/privacy', body: {
-                'isIncognito': incognito,
-                'showOnline': showOnline,
-                'showDistance': showDistance,
-              });
+              await ApiClient().patch(
+                '/profiles/privacy',
+                body: {
+                  'isIncognito': incognito,
+                  'showOnline': showOnline,
+                  'showDistance': showDistance,
+                },
+              );
             } catch (_) {}
           }
 
@@ -1904,19 +2040,39 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                       child: Row(
                         children: [
-                          CircleAvatar(
-                            radius: 22,
-                            backgroundColor: const Color(0xFFFF6A2A),
-                            backgroundImage: _profile.photos.isNotEmpty
-                                ? NetworkImage(
-                                    ApiConfig.resolveImageUrl(
-                                      _profile.photos.first,
+                          ClipOval(
+                            child: SizedBox(
+                              width: 44,
+                              height: 44,
+                              child: _profile.photos.isNotEmpty
+                                  ? CachedNetworkImage(
+                                      imageUrl: ApiConfig.resolveImageUrl(
+                                        _profile.photos.first,
+                                      ),
+                                      fit: BoxFit.cover,
+                                      memCacheWidth: 132,
+                                      fadeInDuration: const Duration(
+                                        milliseconds: 150,
+                                      ),
+                                      placeholder: (_, _) => Container(
+                                        color: const Color(0xFFFF6A2A),
+                                      ),
+                                      errorWidget: (_, _, _) => Container(
+                                        color: const Color(0xFFFF6A2A),
+                                        child: const Icon(
+                                          Icons.person,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    )
+                                  : Container(
+                                      color: const Color(0xFFFF6A2A),
+                                      child: const Icon(
+                                        Icons.person,
+                                        color: Colors.white,
+                                      ),
                                     ),
-                                  )
-                                : null,
-                            child: _profile.photos.isEmpty
-                                ? const Icon(Icons.person, color: Colors.white)
-                                : null,
+                            ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -2152,6 +2308,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           ),
                         );
                         _loadProfile();
+    _loadCompatibilityStatus();
                       },
                     ),
                     ListTile(
@@ -2370,10 +2527,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     if (resolvedUrl.startsWith('http://') ||
         resolvedUrl.startsWith('https://')) {
-      return Image.network(
-        resolvedUrl,
+      return CachedNetworkImage(
+        imageUrl: resolvedUrl,
         fit: BoxFit.cover,
-        errorBuilder: (ctx, err, stack) => Container(
+        memCacheWidth: 900,
+        fadeInDuration: const Duration(milliseconds: 150),
+        placeholder: (_, _) => Container(color: const Color(0xFFF3EDE8)),
+        errorWidget: (_, _, _) => Container(
           color: const Color(0xFFF3EDE8),
           child: const Center(
             child: Icon(
@@ -2451,6 +2611,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             const SizedBox(height: AppSpacing.xl),
                             _buildAboutMeSection(),
                             const SizedBox(height: AppSpacing.xl),
+                            _buildCompatibilitySection(),
+                            const SizedBox(height: AppSpacing.xl),
                             _buildMyPhotosSection(),
                             const SizedBox(height: AppSpacing.xl),
                             _buildInterestsSection(),
@@ -2506,7 +2668,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               children: const [
                 TextSpan(
-                  text: 'Lövy',
+                  text: 'Lovy',
                   style: TextStyle(color: Color(0xFFFF6A2A)),
                 ),
                 TextSpan(
@@ -3514,3 +3676,4 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 }
+

@@ -1,41 +1,57 @@
 {
   "project_info": {
-    "project_number": "549524050484",
-    "project_id": "lovydateapp",
-    "storage_bucket": "lovydateapp.firebasestorage.app"
+    "project_number": "189098906060",
+    "project_id": "lovydate-8dc96",
+    "storage_bucket": "lovydate-8dc96.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:549524050484:android:3c6a7ee40b60a8b2b7b061",
+        "mobilesdk_app_id": "1:189098906060:android:286a8c7af55b1196fc0d69",
         "android_client_info": {
           "package_name": "lovydate.app"
         }
       },
       "oauth_client": [
         {
-          "client_id": "549524050484-nprqfnr1np0hdv3e3k7c6lbhl5bn9pj5.apps.googleusercontent.com",
+          "client_id": "189098906060-2ofi9om1loj34mrit8p7fekn2fkr6pqs.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "lovydate.app",
-            "certificate_hash": "299070511fa2302e05b51cc61b5e14d5c683e7e3"
+            "certificate_hash": "e4748a1f5048abe86841136b8bc87582c0934681"
           }
         },
         {
-          "client_id": "549524050484-j6ptn598gn4j0qiq46skr8qgo475c1r3.apps.googleusercontent.com",
+          "client_id": "189098906060-fu4gg4b4m4admu4g04ujn4fqh1fcdicr.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "lovydate.app",
+            "certificate_hash": "fbcf15e85c457b4e810b8054399a19cf3f0c6bb0"
+          }
+        },
+        {
+          "client_id": "189098906060-t2i5ijfr2390pmu5a3e2qk9vnc1cff7n.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "lovydate.app",
+            "certificate_hash": "9f1ce6a4aae0cbed49e3f922bc364c370e40c9b9"
+          }
+        },
+        {
+          "client_id": "189098906060-ddmoe4efk2hd8366sdi6gbmah55mgnc9.apps.googleusercontent.com",
           "client_type": 3
         }
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyA_kcu0Ma0IO-GfTqKdGY5YjT7Bx0GGn88"
+          "current_key": "AIzaSyAVGTIDju7N6-hJQN0b6WS9HTzDM7ArYD4"
         }
       ],
       "services": {
         "appinvite_service": {
           "other_platform_oauth_client": [
             {
-              "client_id": "549524050484-j6ptn598gn4j0qiq46skr8qgo475c1r3.apps.googleusercontent.com",
+              "client_id": "189098906060-ddmoe4efk2hd8366sdi6gbmah55mgnc9.apps.googleusercontent.com",
               "client_type": 3
             }
           ]

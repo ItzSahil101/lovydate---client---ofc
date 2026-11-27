@@ -1,4 +1,4 @@
-import '../../../../core/network/api_config.dart';
+import '../../../core/network/api_config.dart';
 import '../../feed/models/feed_post.dart';
 
 class UserProfile {

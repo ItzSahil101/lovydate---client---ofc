@@ -1,8 +1,9 @@
-import '../../../../core/network/api_config.dart';
+import '../../../core/network/api_config.dart';
 
 class FeedPost {
   final String id;
   final String userId;
+  final DateTime? createdAt;
   final String authorName;
   final String authorAvatar;
   final bool isVerified;
@@ -18,6 +19,7 @@ class FeedPost {
   const FeedPost({
     required this.id,
     required this.userId,
+    this.createdAt,
     required this.authorName,
     required this.authorAvatar,
     this.isVerified = false,
@@ -33,21 +35,29 @@ class FeedPost {
 
   factory FeedPost.fromJson(Map<String, dynamic> json) {
     final rawPhotos = json['photos'];
-    List<String> parsedPhotos = [];
+    final List<String> parsedPhotos = [];
+
     if (rawPhotos is List) {
-      for (final p in rawPhotos) {
-        if (p != null) {
-          final resolved = ApiConfig.resolveImageUrl(p.toString());
-          if (resolved.isNotEmpty) parsedPhotos.add(resolved);
+      for (final photo in rawPhotos) {
+        if (photo != null) {
+          final resolved = ApiConfig.resolveImageUrl(photo.toString());
+
+          if (resolved.isNotEmpty) {
+            parsedPhotos.add(resolved);
+          }
         }
       }
     }
 
+    DateTime? createdAt;
     String formattedTime = '';
+
     if (json['createdAt'] != null) {
       try {
-        final date = DateTime.parse(json['createdAt'].toString());
-        final diff = DateTime.now().difference(date);
+        createdAt = DateTime.parse(json['createdAt'].toString());
+
+        final diff = DateTime.now().difference(createdAt);
+
         if (diff.inDays > 0) {
           formattedTime = '${diff.inDays}d ago';
         } else if (diff.inHours > 0) {
@@ -57,12 +67,15 @@ class FeedPost {
         } else {
           formattedTime = 'Just now';
         }
-      } catch (_) {}
+      } catch (_) {
+        createdAt = null;
+      }
     }
 
     return FeedPost(
       id: json['id']?.toString() ?? '',
       userId: json['userId']?.toString() ?? '',
+      createdAt: createdAt,
       authorName: json['authorName']?.toString() ?? '',
       authorAvatar: ApiConfig.resolveImageUrl(json['authorAvatar']?.toString()),
       isVerified: json['isVerified'] == true,
@@ -70,8 +83,12 @@ class FeedPost {
       timeAgo: formattedTime,
       content: json['content']?.toString() ?? '',
       photos: parsedPhotos,
-      likesCount: json['likesCount'] is int ? json['likesCount'] : 0,
-      commentsCount: json['commentsCount'] is int ? json['commentsCount'] : 0,
+      likesCount: json['likesCount'] is num
+          ? (json['likesCount'] as num).toInt()
+          : 0,
+      commentsCount: json['commentsCount'] is num
+          ? (json['commentsCount'] as num).toInt()
+          : 0,
       isLiked: json['isLiked'] == true,
       isEdited: json['isEdited'] == true,
     );
@@ -80,6 +97,7 @@ class FeedPost {
   FeedPost copyWith({
     String? id,
     String? userId,
+    DateTime? createdAt,
     String? authorName,
     String? authorAvatar,
     bool? isVerified,
@@ -95,6 +113,7 @@ class FeedPost {
     return FeedPost(
       id: id ?? this.id,
       userId: userId ?? this.userId,
+      createdAt: createdAt ?? this.createdAt,
       authorName: authorName ?? this.authorName,
       authorAvatar: authorAvatar ?? this.authorAvatar,
       isVerified: isVerified ?? this.isVerified,
@@ -113,6 +132,7 @@ class FeedPost {
     return {
       'id': id,
       'userId': userId,
+      'createdAt': createdAt?.toIso8601String(),
       'authorName': authorName,
       'authorAvatar': authorAvatar,
       'isVerified': isVerified,

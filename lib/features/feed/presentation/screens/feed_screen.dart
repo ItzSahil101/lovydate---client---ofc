@@ -21,6 +21,8 @@ import '../../../profile/presentation/screens/user_profile_detail_screen.dart';
 import '../../data/feed_repository.dart';
 import '../../models/feed_post.dart';
 import '../../models/post_comment.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter_image_compress/flutter_image_compress.dart';
 
 class FeedScreen extends StatefulWidget {
   final FeedRepository? feedRepository;
@@ -49,6 +51,11 @@ class _FeedScreenState extends State<FeedScreen> {
   final ImagePicker _picker = ImagePicker();
   List<FeedPost> _posts = [];
   bool _isLoading = true;
+  bool _isLoadingMore = false;
+  bool _hasMore = true;
+  int _currentPage = 1;
+
+  final ScrollController _feedScrollController = ScrollController();
   int _unreadNotificationCount = 0;
   String _currentUserId = '';
   String _currentCity = '';
@@ -58,13 +65,22 @@ class _FeedScreenState extends State<FeedScreen> {
   void initState() {
     super.initState();
     _feedRepo = widget.feedRepository ?? FeedRepository();
-    _notificationRepo = widget.notificationRepository ?? NotificationRepository();
+    _notificationRepo =
+        widget.notificationRepository ?? NotificationRepository();
     _profileRepo = widget.profileRepository ?? ProfileRepository();
     if (FeedRepository.isCacheValid && FeedRepository.cachedFeed != null) {
       _posts = List<FeedPost>.from(FeedRepository.cachedFeed!);
       _isLoading = false;
     }
+    _feedScrollController.addListener(_onFeedScroll);
     _initData();
+  }
+
+  @override
+  void dispose() {
+    _feedScrollController.removeListener(_onFeedScroll);
+    _feedScrollController.dispose();
+    super.dispose();
   }
 
   Future<void> _initData() async {
@@ -96,15 +112,101 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   Future<void> _loadFeed({bool forceRefresh = false}) async {
+    if (!mounted) return;
+
+    if (!forceRefresh &&
+        FeedRepository.isCacheValid &&
+        FeedRepository.cachedFeed != null &&
+        FeedRepository.cachedFeed!.isNotEmpty) {
+      setState(() {
+        _posts = List<FeedPost>.from(FeedRepository.cachedFeed!);
+        _currentPage = (_posts.length / 15).ceil();
+        _hasMore = _posts.length >= 15;
+        _isLoading = false;
+        _isLoadingMore = false;
+      });
+      return;
+    }
+
     if (_posts.isEmpty) {
       setState(() => _isLoading = true);
     }
-    final items = await _feedRepo.fetchFeed(forceRefresh: forceRefresh);
-    if (mounted) {
+
+    try {
+      final result = await _feedRepo.fetchFeedPage(
+        page: 1,
+        limit: 15,
+        forceRefresh: forceRefresh,
+      );
+
+      if (!mounted) return;
+
       setState(() {
-        _posts = List<FeedPost>.from(items);
+        // Preserve existing posts if a refresh returns no items.
+        if (result.items.isNotEmpty || _posts.isEmpty) {
+          _posts = List<FeedPost>.from(result.items);
+        }
+
+        _currentPage = (_posts.length / 15).ceil();
+        _hasMore = result.hasMore;
         _isLoading = false;
+        _isLoadingMore = false;
       });
+    } catch (e) {
+      debugPrint('FEED SCREEN ERROR: $e');
+
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _isLoadingMore = false;
+      });
+    }
+  }
+
+  void _onFeedScroll() {
+    if (!_feedScrollController.hasClients) return;
+
+    if (_feedScrollController.position.extentAfter < 500) {
+      _loadMoreFeed();
+    }
+  }
+
+  Future<void> _loadMoreFeed() async {
+    if (_isLoadingMore || !_hasMore || _isLoading || !mounted) {
+      return;
+    }
+
+    setState(() => _isLoadingMore = true);
+
+    final nextPage = _currentPage + 1;
+
+    try {
+      final result = await _feedRepo.fetchFeedPage(page: nextPage, limit: 15);
+
+      if (!mounted) return;
+
+      setState(() {
+        final existingIds = _posts.map((post) => post.id).toSet();
+
+        for (final post in result.items) {
+          if (existingIds.add(post.id)) {
+            _posts.add(post);
+          }
+        }
+
+        if (result.items.isEmpty) {
+          _hasMore = false;
+        } else {
+          _currentPage = nextPage;
+          _hasMore = result.hasMore;
+        }
+
+        _isLoadingMore = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isLoadingMore = false);
+      }
     }
   }
 
@@ -112,13 +214,12 @@ class _FeedScreenState extends State<FeedScreen> {
     if (index >= _posts.length) return;
     final post = _posts[index];
     final bool willLike = !post.isLiked;
-    final int newCount = willLike ? post.likesCount + 1 : (post.likesCount > 0 ? post.likesCount - 1 : 0);
+    final int newCount = willLike
+        ? post.likesCount + 1
+        : (post.likesCount > 0 ? post.likesCount - 1 : 0);
 
     setState(() {
-      _posts[index] = post.copyWith(
-        isLiked: willLike,
-        likesCount: newCount,
-      );
+      _posts[index] = post.copyWith(isLiked: willLike, likesCount: newCount);
     });
 
     _feedRepo.toggleLike(post.id);
@@ -137,7 +238,8 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   void _showPostOptionsMenu(FeedPost post, int index) {
-    final bool isMyPost = _currentUserId.isNotEmpty && post.userId == _currentUserId;
+    final bool isMyPost =
+        _currentUserId.isNotEmpty && post.userId == _currentUserId;
 
     showModalBottomSheet(
       context: context,
@@ -147,7 +249,10 @@ class _FeedScreenState extends State<FeedScreen> {
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         child: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.md,
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -164,7 +269,10 @@ class _FeedScreenState extends State<FeedScreen> {
                 const SizedBox(height: AppSpacing.md),
                 if (isMyPost || _currentUserId.isEmpty)
                   ListTile(
-                    leading: const Icon(Icons.edit_outlined, color: Color(0xFFFF6A2A)),
+                    leading: const Icon(
+                      Icons.edit_outlined,
+                      color: Color(0xFFFF6A2A),
+                    ),
                     title: const Text(
                       'Edit Post',
                       style: TextStyle(fontWeight: FontWeight.w600),
@@ -175,7 +283,10 @@ class _FeedScreenState extends State<FeedScreen> {
                     },
                   ),
                 ListTile(
-                  leading: const Icon(Icons.flag_outlined, color: Color(0xFFFF6A2A)),
+                  leading: const Icon(
+                    Icons.flag_outlined,
+                    color: Color(0xFFFF6A2A),
+                  ),
                   title: const Text(
                     'Report Post',
                     style: TextStyle(fontWeight: FontWeight.w600),
@@ -187,14 +298,38 @@ class _FeedScreenState extends State<FeedScreen> {
                 ),
                 if (isMyPost || _currentUserId.isEmpty)
                   ListTile(
-                    leading: const Icon(Icons.delete_outline_rounded, color: Colors.red),
+                    leading: const Icon(
+                      Icons.delete_outline_rounded,
+                      color: Colors.red,
+                    ),
                     title: const Text(
                       'Delete Post',
-                      style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                        color: Colors.red,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     onTap: () {
                       Navigator.of(ctx).pop();
                       _confirmDeletePost(post, index);
+                    },
+                  ),
+                if (!isMyPost && _currentUserId.isNotEmpty)
+                  ListTile(
+                    leading: const Icon(
+                      Icons.block_outlined,
+                      color: Colors.red,
+                    ),
+                    title: const Text(
+                      'Block User',
+                      style: TextStyle(
+                        color: Colors.red,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _blockPostAuthor(post);
                     },
                   ),
               ],
@@ -203,6 +338,72 @@ class _FeedScreenState extends State<FeedScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _blockPostAuthor(FeedPost post) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          'Block ${post.authorName}?',
+          style: GoogleFonts.fredoka(fontWeight: FontWeight.w700),
+        ),
+        content: const Text(
+          'They will no longer be able to see your profile, message you, or interact with your posts.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Block User',
+              style: TextStyle(color: Colors.red),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final res = await ApiClient().post(
+        '/blocks',
+        body: {'targetUserId': post.userId},
+      );
+
+      if (!mounted) return;
+
+      if (res.isSuccess) {
+        setState(() {
+          _posts.removeWhere((p) => p.userId == post.userId);
+        });
+
+        FeedRepository.cachedFeed?.removeWhere((p) => p.userId == post.userId);
+
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Blocked ${post.authorName}')));
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(res.errorMessage ?? 'Could not block this user.'),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Something went wrong. Please try again.'),
+          ),
+        );
+      }
+    }
   }
 
   void _confirmDeletePost(FeedPost post, int index) {
@@ -214,16 +415,23 @@ class _FeedScreenState extends State<FeedScreen> {
           'Delete Post?',
           style: GoogleFonts.fredoka(fontWeight: FontWeight.w700),
         ),
-        content: const Text('Are you sure you want to delete this post? This action cannot be undone.'),
+        content: const Text(
+          'Are you sure you want to delete this post? This action cannot be undone.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel', style: TextStyle(color: Color(0xFF757575))),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(color: Color(0xFF757575)),
+            ),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.red,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
             onPressed: () async {
               Navigator.of(ctx).pop();
@@ -240,7 +448,13 @@ class _FeedScreenState extends State<FeedScreen> {
                 );
               }
             },
-            child: const Text('Delete', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+            child: const Text(
+              'Delete',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
           ),
         ],
       ),
@@ -264,7 +478,10 @@ class _FeedScreenState extends State<FeedScreen> {
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         child: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.md,
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -292,7 +509,10 @@ class _FeedScreenState extends State<FeedScreen> {
                 ...reasons.map(
                   (r) => ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(r, style: const TextStyle(fontWeight: FontWeight.w500)),
+                    title: Text(
+                      r,
+                      style: const TextStyle(fontWeight: FontWeight.w500),
+                    ),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () async {
                       Navigator.of(ctx).pop();
@@ -300,7 +520,9 @@ class _FeedScreenState extends State<FeedScreen> {
                       if (mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
-                            content: Text('Thank you! Report submitted for review.'),
+                            content: Text(
+                              'Thank you! Report submitted for review.',
+                            ),
                             behavior: SnackBarBehavior.floating,
                           ),
                         );
@@ -330,13 +552,16 @@ class _FeedScreenState extends State<FeedScreen> {
       final targetProfile = profile;
       final result = await UserProfileDetailScreen.show(context, targetProfile);
       if (!mounted) return;
-      final isBlocked = result == true ||
-          (result is Map && result['action'] == 'block');
+      final isBlocked =
+          result == true || (result is Map && result['action'] == 'block');
       if (isBlocked) {
         setState(() {
-          _posts.removeWhere((p) =>
-              p.userId == targetProfile.userId ||
-              p.authorName.toLowerCase() == targetProfile.displayName.toLowerCase());
+          _posts.removeWhere(
+            (p) =>
+                p.userId == targetProfile.userId ||
+                p.authorName.toLowerCase() ==
+                    targetProfile.displayName.toLowerCase(),
+          );
         });
       }
     } else {
@@ -407,10 +632,14 @@ class _FeedScreenState extends State<FeedScreen> {
           }
 
           return Padding(
-            padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(ctx).viewInsets.bottom,
+            ),
             child: Material(
               color: Colors.white,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(24),
+              ),
               child: SizedBox(
                 height: MediaQuery.of(ctx).size.height * 0.65,
                 child: Column(
@@ -438,232 +667,351 @@ class _FeedScreenState extends State<FeedScreen> {
                       child: isLoadingComments
                           ? const Center(
                               child: CircularProgressIndicator(
-                                valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFFF6A2A)),
+                                valueColor: AlwaysStoppedAnimation<Color>(
+                                  Color(0xFFFF6A2A),
+                                ),
                               ),
                             )
                           : comments.isEmpty
-                              ? Center(
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      const Icon(
-                                        Icons.chat_bubble_outline_rounded,
-                                        size: 40,
-                                        color: Color(0xFFD6CDC7),
+                          ? Center(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const Icon(
+                                    Icons.chat_bubble_outline_rounded,
+                                    size: 40,
+                                    color: Color(0xFFD6CDC7),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    'No comments yet',
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.lovyMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : ListView.separated(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 8,
+                              ),
+                              itemCount: comments.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(height: 12),
+                              itemBuilder: (ctx, idx) {
+                                final c = comments[idx];
+                                final isReply =
+                                    c.parentCommentId != null &&
+                                    c.parentCommentId!.isNotEmpty;
+                                final currentUserId =
+                                    ApiClient().currentUserId ?? '';
+                                final canDelete =
+                                    c.userId == currentUserId ||
+                                    post.userId == currentUserId;
+
+                                void showCommentOptions() {
+                                  showModalBottomSheet(
+                                    context: context,
+                                    backgroundColor: Colors.transparent,
+                                    builder: (modalCtx) => Material(
+                                      color: Colors.white,
+                                      borderRadius: const BorderRadius.vertical(
+                                        top: Radius.circular(20),
                                       ),
-                                      const SizedBox(height: 8),
-                                      Text(
-                                        'No comments yet',
-                                        style: GoogleFonts.plusJakartaSans(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                          color: AppColors.lovyMuted,
+                                      child: SafeArea(
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const SizedBox(height: 12),
+                                            Container(
+                                              width: 36,
+                                              height: 4,
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFD6CDC7),
+                                                borderRadius:
+                                                    BorderRadius.circular(2),
+                                              ),
+                                            ),
+                                            ListTile(
+                                              leading: const Icon(
+                                                Icons.copy_rounded,
+                                                color: Color(0xFF555555),
+                                              ),
+                                              title: const Text('Copy Comment'),
+                                              onTap: () {
+                                                Clipboard.setData(
+                                                  ClipboardData(
+                                                    text: c.commentText,
+                                                  ),
+                                                );
+                                                Navigator.of(modalCtx).pop();
+                                                ScaffoldMessenger.of(
+                                                  context,
+                                                ).showSnackBar(
+                                                  const SnackBar(
+                                                    content: Text(
+                                                      'Comment copied to clipboard',
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                            if (canDelete)
+                                              ListTile(
+                                                leading: const Icon(
+                                                  Icons.delete_outline_rounded,
+                                                  color: Colors.red,
+                                                ),
+                                                title: const Text(
+                                                  'Delete Comment',
+                                                  style: TextStyle(
+                                                    color: Colors.red,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                                onTap: () async {
+                                                  Navigator.of(modalCtx).pop();
+                                                  final ok = await _feedRepo
+                                                      .deleteComment(
+                                                        post.id,
+                                                        c.id,
+                                                      );
+                                                  if (ok) {
+                                                    setSheetState(() {
+                                                      comments.removeWhere(
+                                                        (item) =>
+                                                            item.id == c.id,
+                                                      );
+                                                    });
+                                                    setState(() {
+                                                      _posts[postIndex] = post.copyWith(
+                                                        commentsCount:
+                                                            post.commentsCount >
+                                                                0
+                                                            ? post.commentsCount -
+                                                                  1
+                                                            : 0,
+                                                      );
+                                                    });
+                                                    if (mounted) {
+                                                      ScaffoldMessenger.of(
+                                                        context,
+                                                      ).showSnackBar(
+                                                        const SnackBar(
+                                                          content: Text(
+                                                            'Comment deleted',
+                                                          ),
+                                                        ),
+                                                      );
+                                                    }
+                                                  }
+                                                },
+                                              ),
+                                            const SizedBox(height: 8),
+                                          ],
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                )
-                              : ListView.separated(
-                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                                  itemCount: comments.length,
-                                  separatorBuilder: (_, _) => const SizedBox(height: 12),
-                                  itemBuilder: (ctx, idx) {
-                                    final c = comments[idx];
-                                    final isReply = c.parentCommentId != null && c.parentCommentId!.isNotEmpty;
-                                    final currentUserId = ApiClient().currentUserId ?? '';
-                                    final canDelete = c.userId == currentUserId || post.userId == currentUserId;
+                                    ),
+                                  );
+                                }
 
-                                    void showCommentOptions() {
-                                      showModalBottomSheet(
-                                        context: context,
-                                        backgroundColor: Colors.transparent,
-                                        builder: (modalCtx) => Material(
-                                          color: Colors.white,
-                                          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-                                          child: SafeArea(
-                                            child: Column(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                const SizedBox(height: 12),
-                                                Container(
-                                                  width: 36,
-                                                  height: 4,
-                                                  decoration: BoxDecoration(
-                                                    color: const Color(0xFFD6CDC7),
-                                                    borderRadius: BorderRadius.circular(2),
-                                                  ),
-                                                ),
-                                                ListTile(
-                                                  leading: const Icon(Icons.copy_rounded, color: Color(0xFF555555)),
-                                                  title: const Text('Copy Comment'),
-                                                  onTap: () {
-                                                    Clipboard.setData(ClipboardData(text: c.commentText));
-                                                    Navigator.of(modalCtx).pop();
-                                                    ScaffoldMessenger.of(context).showSnackBar(
-                                                      const SnackBar(content: Text('Comment copied to clipboard')),
-                                                    );
-                                                  },
-                                                ),
-                                                if (canDelete)
-                                                  ListTile(
-                                                    leading: const Icon(Icons.delete_outline_rounded, color: Colors.red),
-                                                    title: const Text('Delete Comment', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600)),
-                                                    onTap: () async {
-                                                      Navigator.of(modalCtx).pop();
-                                                      final ok = await _feedRepo.deleteComment(post.id, c.id);
-                                                      if (ok) {
-                                                        setSheetState(() {
-                                                          comments.removeWhere((item) => item.id == c.id);
-                                                        });
-                                                        setState(() {
-                                                          _posts[postIndex] = post.copyWith(
-                                                            commentsCount: post.commentsCount > 0 ? post.commentsCount - 1 : 0,
-                                                          );
-                                                        });
-                                                        if (mounted) {
-                                                          ScaffoldMessenger.of(context).showSnackBar(
-                                                            const SnackBar(content: Text('Comment deleted')),
-                                                          );
-                                                        }
-                                                      }
-                                                    },
-                                                  ),
-                                                const SizedBox(height: 8),
-                                              ],
+                                return GestureDetector(
+                                  onLongPress: showCommentOptions,
+                                  behavior: HitTestBehavior.opaque,
+                                  child: Padding(
+                                    padding: EdgeInsets.only(
+                                      left: isReply ? 24.0 : 0.0,
+                                    ),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        GestureDetector(
+                                          onTap: () =>
+                                              _openMentionedUserProfile(
+                                                c.authorName,
+                                              ),
+                                          child: ClipOval(
+                                            child: SizedBox(
+                                              width: isReply ? 30 : 36,
+                                              height: isReply ? 30 : 36,
+                                              child: _buildImageWidget(
+                                                c.authorAvatar,
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      );
-                                    }
-
-                                    return GestureDetector(
-                                      onLongPress: showCommentOptions,
-                                      behavior: HitTestBehavior.opaque,
-                                      child: Padding(
-                                        padding: EdgeInsets.only(left: isReply ? 24.0 : 0.0),
-                                        child: Row(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            GestureDetector(
-                                              onTap: () => _openMentionedUserProfile(c.authorName),
-                                              child: ClipOval(
-                                                child: SizedBox(
-                                                  width: isReply ? 30 : 36,
-                                                  height: isReply ? 30 : 36,
-                                                  child: _buildImageWidget(c.authorAvatar),
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 10),
-                                            Expanded(
-                                              child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                  if (isReply && c.replyToUserName != null && c.replyToUserName!.isNotEmpty) ...[
-                                                    Row(
-                                                      children: [
-                                                        const Icon(Icons.reply_rounded, size: 13, color: Color(0xFFFF6A2A)),
-                                                        const SizedBox(width: 3),
-                                                        Text(
-                                                          'Replying to @${c.replyToUserName}',
-                                                          style: GoogleFonts.plusJakartaSans(
-                                                            fontSize: 11,
-                                                            fontWeight: FontWeight.w600,
-                                                            color: const Color(0xFFFF6A2A),
-                                                          ),
-                                                        ),
-                                                      ],
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              if (isReply &&
+                                                  c.replyToUserName != null &&
+                                                  c
+                                                      .replyToUserName!
+                                                      .isNotEmpty) ...[
+                                                Row(
+                                                  children: [
+                                                    const Icon(
+                                                      Icons.reply_rounded,
+                                                      size: 13,
+                                                      color: Color(0xFFFF6A2A),
                                                     ),
-                                                    const SizedBox(height: 2),
+                                                    const SizedBox(width: 3),
+                                                    Text(
+                                                      'Replying to @${c.replyToUserName}',
+                                                      style:
+                                                          GoogleFonts.plusJakartaSans(
+                                                            fontSize: 11,
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                            color: const Color(
+                                                              0xFFFF6A2A,
+                                                            ),
+                                                          ),
+                                                    ),
                                                   ],
-                                                  Row(
-                                                    children: [
-                                                      GestureDetector(
-                                                        onTap: () => _openMentionedUserProfile(c.authorName),
-                                                        child: Text(
-                                                          c.authorName,
-                                                          style: const TextStyle(
-                                                            fontWeight: FontWeight.w700,
-                                                            fontSize: 13.5,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                      if (c.timeAgo.isNotEmpty) ...[
-                                                        const SizedBox(width: 6),
-                                                        Text(
-                                                          c.timeAgo,
-                                                          style: const TextStyle(
-                                                            color: Color(0xFF8E8E93),
-                                                            fontSize: 11.5,
-                                                          ),
-                                                        ),
-                                                      ],
-                                                      const Spacer(),
-                                                      GestureDetector(
-                                                        onTap: showCommentOptions,
-                                                        child: const Padding(
-                                                          padding: EdgeInsets.symmetric(horizontal: 4),
-                                                          child: Icon(
-                                                            Icons.more_horiz_rounded,
-                                                            size: 16,
-                                                            color: Color(0xFFB0A8A2),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                  const SizedBox(height: 3),
-                                                  _buildMentionableText(c.commentText),
-                                                  const SizedBox(height: 4),
+                                                ),
+                                                const SizedBox(height: 2),
+                                              ],
+                                              Row(
+                                                children: [
                                                   GestureDetector(
-                                                    onTap: () {
-                                                      setSheetState(() {
-                                                        replyingToComment = c;
-                                                        final tag = '@${c.authorName.replaceAll(' ', '_')} ';
-                                                        if (!commentController.text.startsWith(tag)) {
-                                                          commentController.text = '$tag${commentController.text}';
-                                                          commentController.selection = TextSelection.fromPosition(
-                                                            TextPosition(offset: commentController.text.length),
-                                                          );
-                                                        }
-                                                      });
-                                                      commentFocusNode.requestFocus();
-                                                    },
-                                                    child: Row(
-                                                      mainAxisSize: MainAxisSize.min,
-                                                      children: [
-                                                        const Icon(Icons.reply_rounded, size: 13, color: Color(0xFFFF6A2A)),
-                                                        const SizedBox(width: 3),
-                                                        Text(
-                                                          'Reply',
-                                                          style: GoogleFonts.plusJakartaSans(
-                                                            fontSize: 12,
-                                                            fontWeight: FontWeight.w700,
-                                                            color: const Color(0xFFFF6A2A),
-                                                          ),
+                                                    onTap: () =>
+                                                        _openMentionedUserProfile(
+                                                          c.authorName,
                                                         ),
-                                                      ],
+                                                    child: Text(
+                                                      c.authorName,
+                                                      style: const TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        fontSize: 13.5,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  if (c.timeAgo.isNotEmpty) ...[
+                                                    const SizedBox(width: 6),
+                                                    Text(
+                                                      c.timeAgo,
+                                                      style: const TextStyle(
+                                                        color: Color(
+                                                          0xFF8E8E93,
+                                                        ),
+                                                        fontSize: 11.5,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                  const Spacer(),
+                                                  GestureDetector(
+                                                    onTap: showCommentOptions,
+                                                    child: const Padding(
+                                                      padding:
+                                                          EdgeInsets.symmetric(
+                                                            horizontal: 4,
+                                                          ),
+                                                      child: Icon(
+                                                        Icons
+                                                            .more_horiz_rounded,
+                                                        size: 16,
+                                                        color: Color(
+                                                          0xFFB0A8A2,
+                                                        ),
+                                                      ),
                                                     ),
                                                   ),
                                                 ],
                                               ),
-                                            ),
-                                          ],
+                                              const SizedBox(height: 3),
+                                              _buildMentionableText(
+                                                c.commentText,
+                                              ),
+                                              const SizedBox(height: 4),
+                                              GestureDetector(
+                                                onTap: () {
+                                                  setSheetState(() {
+                                                    replyingToComment = c;
+                                                    final tag =
+                                                        '@${c.authorName.replaceAll(' ', '_')} ';
+                                                    if (!commentController.text
+                                                        .startsWith(tag)) {
+                                                      commentController.text =
+                                                          '$tag${commentController.text}';
+                                                      commentController
+                                                              .selection =
+                                                          TextSelection.fromPosition(
+                                                            TextPosition(
+                                                              offset:
+                                                                  commentController
+                                                                      .text
+                                                                      .length,
+                                                            ),
+                                                          );
+                                                    }
+                                                  });
+                                                  commentFocusNode
+                                                      .requestFocus();
+                                                },
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    const Icon(
+                                                      Icons.reply_rounded,
+                                                      size: 13,
+                                                      color: Color(0xFFFF6A2A),
+                                                    ),
+                                                    const SizedBox(width: 3),
+                                                    Text(
+                                                      'Reply',
+                                                      style:
+                                                          GoogleFonts.plusJakartaSans(
+                                                            fontSize: 12,
+                                                            fontWeight:
+                                                                FontWeight.w700,
+                                                            color: const Color(
+                                                              0xFFFF6A2A,
+                                                            ),
+                                                          ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                         ),
-                                      ),
-                                    );
-                                  },
-                                ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
                     ),
                     if (mentionSuggestions.isNotEmpty)
-                      _buildMentionSuggestionsBar(mentionSuggestions, insertMention),
+                      _buildMentionSuggestionsBar(
+                        mentionSuggestions,
+                        insertMention,
+                      ),
                     if (replyingToComment != null)
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 6,
+                        ),
                         color: const Color(0xFFFFF2EC),
                         child: Row(
                           children: [
-                            const Icon(Icons.reply_rounded, size: 16, color: Color(0xFFFF6A2A)),
+                            const Icon(
+                              Icons.reply_rounded,
+                              size: 16,
+                              color: Color(0xFFFF6A2A),
+                            ),
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
@@ -678,8 +1026,13 @@ class _FeedScreenState extends State<FeedScreen> {
                               ),
                             ),
                             GestureDetector(
-                              onTap: () => setSheetState(() => replyingToComment = null),
-                              child: const Icon(Icons.close_rounded, size: 16, color: Color(0xFFFF6A2A)),
+                              onTap: () =>
+                                  setSheetState(() => replyingToComment = null),
+                              child: const Icon(
+                                Icons.close_rounded,
+                                size: 16,
+                                color: Color(0xFFFF6A2A),
+                              ),
                             ),
                           ],
                         ),
@@ -687,7 +1040,10 @@ class _FeedScreenState extends State<FeedScreen> {
                     SafeArea(
                       top: false,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
                         decoration: const BoxDecoration(
                           color: Colors.white,
                           border: Border(
@@ -707,7 +1063,10 @@ class _FeedScreenState extends State<FeedScreen> {
                                       : 'Add a comment... (use @ to mention)',
                                   filled: true,
                                   fillColor: const Color(0xFFFBF6F2),
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
+                                  ),
                                   border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(20),
                                     borderSide: BorderSide.none,
@@ -723,22 +1082,31 @@ class _FeedScreenState extends State<FeedScreen> {
                                       height: 20,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
-                                        valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFFF6A2A)),
+                                        valueColor:
+                                            AlwaysStoppedAnimation<Color>(
+                                              Color(0xFFFF6A2A),
+                                            ),
                                       ),
                                     )
-                                  : const Icon(Icons.send_rounded, color: Color(0xFFFF6A2A)),
+                                  : const Icon(
+                                      Icons.send_rounded,
+                                      color: Color(0xFFFF6A2A),
+                                    ),
                               onPressed: isSending
                                   ? null
                                   : () async {
-                                      final text = commentController.text.trim();
+                                      final text = commentController.text
+                                          .trim();
                                       if (text.isEmpty) return;
 
                                       setSheetState(() => isSending = true);
-                                      final newComment = await _feedRepo.addComment(
-                                        post.id,
-                                        text,
-                                        parentCommentId: replyingToComment?.id,
-                                      );
+                                      final newComment = await _feedRepo
+                                          .addComment(
+                                            post.id,
+                                            text,
+                                            parentCommentId:
+                                                replyingToComment?.id,
+                                          );
                                       if (newComment != null) {
                                         commentController.clear();
                                         setSheetState(() {
@@ -749,7 +1117,8 @@ class _FeedScreenState extends State<FeedScreen> {
                                         });
                                         setState(() {
                                           _posts[postIndex] = post.copyWith(
-                                            commentsCount: post.commentsCount + 1,
+                                            commentsCount:
+                                                post.commentsCount + 1,
                                           );
                                         });
                                       } else {
@@ -771,9 +1140,38 @@ class _FeedScreenState extends State<FeedScreen> {
     );
   }
 
+  Future<XFile> _prepareFeedImage(XFile file) async {
+    if (kIsWeb || file.path.isEmpty) return file;
+
+    try {
+      final compressedBytes = await FlutterImageCompress.compressWithFile(
+        file.path,
+        minWidth: 2048,
+        minHeight: 2048,
+        quality: 82,
+        format: CompressFormat.jpeg,
+      );
+
+      if (compressedBytes == null || compressedBytes.isEmpty) {
+        return file;
+      }
+
+      return XFile.fromData(
+        compressedBytes,
+        name: 'feed_${DateTime.now().millisecondsSinceEpoch}.jpg',
+        mimeType: 'image/jpeg',
+      );
+    } catch (e) {
+      debugPrint('FEED IMAGE COMPRESSION ERROR: $e');
+      return file;
+    }
+  }
+
   void _openCreatePostSheet() {
     final textController = TextEditingController();
-    final defaultLocation = _currentCity.isNotEmpty ? _currentCity : (_currentUserProfile?.city ?? '');
+    final defaultLocation = _currentCity.isNotEmpty
+        ? _currentCity
+        : (_currentUserProfile?.city ?? '');
     final locationController = TextEditingController(text: defaultLocation);
     List<String> uploadedPhotos = [];
     List<MentionUser> mentionSuggestions = [];
@@ -820,10 +1218,14 @@ class _FeedScreenState extends State<FeedScreen> {
           }
 
           return Padding(
-            padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(ctx).viewInsets.bottom,
+            ),
             child: Material(
               color: Colors.white,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(24),
+              ),
               child: SafeArea(
                 child: Padding(
                   padding: const EdgeInsets.all(AppSpacing.xl),
@@ -857,28 +1259,40 @@ class _FeedScreenState extends State<FeedScreen> {
                           maxLines: 3,
                           onChanged: handleTextChange,
                           decoration: InputDecoration(
-                            hintText: 'What’s on your mind? Tag friends with @Jane #Vibes',
+                            hintText:
+                                'What’s on your mind? Tag friends with @Jane #Vibes',
                             filled: true,
                             fillColor: const Color(0xFFFBF6F2),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(color: Color(0xFFEADBCE)),
+                              borderSide: const BorderSide(
+                                color: Color(0xFFEADBCE),
+                              ),
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(color: Color(0xFFFF6A2A), width: 1.8),
+                              borderSide: const BorderSide(
+                                color: Color(0xFFFF6A2A),
+                                width: 1.8,
+                              ),
                             ),
                           ),
                         ),
                         if (mentionSuggestions.isNotEmpty) ...[
                           const SizedBox(height: 8),
-                          _buildMentionSuggestionsBar(mentionSuggestions, insertMention),
+                          _buildMentionSuggestionsBar(
+                            mentionSuggestions,
+                            insertMention,
+                          ),
                         ],
                         const SizedBox(height: AppSpacing.md),
                         TextField(
                           controller: locationController,
                           decoration: InputDecoration(
-                            prefixIcon: const Icon(Icons.location_on_rounded, color: Color(0xFFFF6A2A)),
+                            prefixIcon: const Icon(
+                              Icons.location_on_rounded,
+                              color: Color(0xFFFF6A2A),
+                            ),
                             suffixIcon: IconButton(
                               icon: isDetectingLocation
                                   ? const SizedBox(
@@ -886,21 +1300,33 @@ class _FeedScreenState extends State<FeedScreen> {
                                       height: 18,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
-                                        valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFFF6A2A)),
+                                        valueColor:
+                                            AlwaysStoppedAnimation<Color>(
+                                              Color(0xFFFF6A2A),
+                                            ),
                                       ),
                                     )
-                                  : const Icon(Icons.my_location_rounded, color: Color(0xFFFF6A2A), size: 20),
+                                  : const Icon(
+                                      Icons.my_location_rounded,
+                                      color: Color(0xFFFF6A2A),
+                                      size: 20,
+                                    ),
                               tooltip: 'Detect current location',
                               onPressed: isDetectingLocation
                                   ? null
                                   : () async {
-                                      setSheetState(() => isDetectingLocation = true);
-                                      final city = await LocationService.getCurrentCity();
+                                      setSheetState(
+                                        () => isDetectingLocation = true,
+                                      );
+                                      final city =
+                                          await LocationService.getCurrentCity();
                                       if (city != null && city.isNotEmpty) {
                                         locationController.text = city;
                                         _currentCity = city;
                                       }
-                                      setSheetState(() => isDetectingLocation = false);
+                                      setSheetState(
+                                        () => isDetectingLocation = false,
+                                      );
                                     },
                             ),
                             hintText: 'Add location (e.g. Kathmandu, NY)',
@@ -908,11 +1334,16 @@ class _FeedScreenState extends State<FeedScreen> {
                             fillColor: const Color(0xFFFBF6F2),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(color: Color(0xFFEADBCE)),
+                              borderSide: const BorderSide(
+                                color: Color(0xFFEADBCE),
+                              ),
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(color: Color(0xFFFF6A2A), width: 1.8),
+                              borderSide: const BorderSide(
+                                color: Color(0xFFFF6A2A),
+                                width: 1.8,
+                              ),
                             ),
                           ),
                         ),
@@ -923,18 +1354,31 @@ class _FeedScreenState extends State<FeedScreen> {
                             child: ListView.separated(
                               scrollDirection: Axis.horizontal,
                               itemCount: uploadedPhotos.length,
-                              separatorBuilder: (_, _) => const SizedBox(width: 8),
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: 8),
                               itemBuilder: (ctx, idx) => Stack(
                                 children: [
                                   ClipRRect(
                                     borderRadius: BorderRadius.circular(12),
-                                    child: Image.network(
-                                      ApiConfig.resolveImageUrl(uploadedPhotos[idx]),
+                                    child: CachedNetworkImage(
+                                      imageUrl: ApiConfig.resolveImageUrl(
+                                        uploadedPhotos[idx],
+                                      ),
                                       width: 80,
                                       height: 80,
                                       fit: BoxFit.cover,
-                                      errorBuilder: (_, _, _) => Container(
+                                      memCacheWidth: 240,
+                                      fadeInDuration: const Duration(
+                                        milliseconds: 150,
+                                      ),
+                                      placeholder: (_, _) => Container(
                                         width: 80,
+                                        height: 80,
+                                        color: const Color(0xFFF0DFD7),
+                                      ),
+                                      errorWidget: (_, _, _) => Container(
+                                        width: 80,
+                                        height: 80,
                                         color: const Color(0xFFF0DFD7),
                                         child: const Icon(Icons.image_rounded),
                                       ),
@@ -955,7 +1399,11 @@ class _FeedScreenState extends State<FeedScreen> {
                                           color: Colors.black54,
                                           shape: BoxShape.circle,
                                         ),
-                                        child: const Icon(Icons.close_rounded, color: Colors.white, size: 14),
+                                        child: const Icon(
+                                          Icons.close_rounded,
+                                          color: Colors.white,
+                                          size: 14,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -970,22 +1418,36 @@ class _FeedScreenState extends State<FeedScreen> {
                               ? null
                               : () async {
                                   final remaining = 6 - uploadedPhotos.length;
-                                  final pickedList = await _picker.pickMultiImage(limit: remaining);
+                                  final pickedList = await _picker
+                                      .pickMultiImage(
+                                        limit: remaining,
+                                        imageQuality: 85,
+                                        maxWidth: 2048,
+                                        maxHeight: 2048,
+                                      );
                                   if (pickedList.isNotEmpty) {
                                     setSheetState(() => isUploading = true);
-                                    for (final picked in pickedList.take(remaining)) {
+                                    for (final picked in pickedList.take(
+                                      remaining,
+                                    )) {
+                                      final preparedImage =
+                                          await _prepareFeedImage(picked);
+
                                       final res = await ApiClient().uploadPhoto(
-                                        picked,
+                                        preparedImage,
                                         forFeed: true,
                                       );
                                       if (res.isSuccess && res.data != null) {
                                         uploadedPhotos.add(res.data!);
                                       } else {
                                         if (ctx.mounted) {
-                                          ScaffoldMessenger.of(ctx).showSnackBar(
+                                          ScaffoldMessenger.of(
+                                            ctx,
+                                          ).showSnackBar(
                                             SnackBar(
                                               content: Text(
-                                                res.errorMessage ?? 'Photo upload failed.',
+                                                res.errorMessage ??
+                                                    'Photo upload failed.',
                                               ),
                                             ),
                                           );
@@ -996,14 +1458,24 @@ class _FeedScreenState extends State<FeedScreen> {
                                     setSheetState(() => isUploading = false);
                                   }
                                 },
-                          icon: const Icon(Icons.add_photo_alternate_outlined, color: Color(0xFFFF6A2A)),
+                          icon: const Icon(
+                            Icons.add_photo_alternate_outlined,
+                            color: Color(0xFFFF6A2A),
+                          ),
                           label: Text(
-                            isUploading ? 'Uploading...' : 'Add Photos (${uploadedPhotos.length}/6)',
-                            style: const TextStyle(color: Color(0xFFFF6A2A), fontWeight: FontWeight.w700),
+                            isUploading
+                                ? 'Uploading...'
+                                : 'Add Photos (${uploadedPhotos.length}/6)',
+                            style: const TextStyle(
+                              color: Color(0xFFFF6A2A),
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                           style: OutlinedButton.styleFrom(
                             side: const BorderSide(color: Color(0xFFFF6A2A)),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
                           ),
                         ),
                         const SizedBox(height: AppSpacing.xl),
@@ -1096,10 +1568,14 @@ class _FeedScreenState extends State<FeedScreen> {
           }
 
           return Padding(
-            padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(ctx).viewInsets.bottom,
+            ),
             child: Material(
               color: Colors.white,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(24),
+              ),
               child: SafeArea(
                 child: Padding(
                   padding: const EdgeInsets.all(AppSpacing.xl),
@@ -1131,7 +1607,10 @@ class _FeedScreenState extends State<FeedScreen> {
                               ),
                             ),
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
                               decoration: BoxDecoration(
                                 color: const Color(0xFFFFF2EC),
                                 borderRadius: BorderRadius.circular(10),
@@ -1158,23 +1637,34 @@ class _FeedScreenState extends State<FeedScreen> {
                             fillColor: const Color(0xFFFBF6F2),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(color: Color(0xFFEADBCE)),
+                              borderSide: const BorderSide(
+                                color: Color(0xFFEADBCE),
+                              ),
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(color: Color(0xFFFF6A2A), width: 1.8),
+                              borderSide: const BorderSide(
+                                color: Color(0xFFFF6A2A),
+                                width: 1.8,
+                              ),
                             ),
                           ),
                         ),
                         if (mentionSuggestions.isNotEmpty) ...[
                           const SizedBox(height: 8),
-                          _buildMentionSuggestionsBar(mentionSuggestions, insertMention),
+                          _buildMentionSuggestionsBar(
+                            mentionSuggestions,
+                            insertMention,
+                          ),
                         ],
                         const SizedBox(height: AppSpacing.md),
                         TextField(
                           controller: locationController,
                           decoration: InputDecoration(
-                            prefixIcon: const Icon(Icons.location_on_rounded, color: Color(0xFFFF6A2A)),
+                            prefixIcon: const Icon(
+                              Icons.location_on_rounded,
+                              color: Color(0xFFFF6A2A),
+                            ),
                             suffixIcon: IconButton(
                               icon: isDetectingLocation
                                   ? const SizedBox(
@@ -1182,21 +1672,33 @@ class _FeedScreenState extends State<FeedScreen> {
                                       height: 18,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
-                                        valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFFF6A2A)),
+                                        valueColor:
+                                            AlwaysStoppedAnimation<Color>(
+                                              Color(0xFFFF6A2A),
+                                            ),
                                       ),
                                     )
-                                  : const Icon(Icons.my_location_rounded, color: Color(0xFFFF6A2A), size: 20),
+                                  : const Icon(
+                                      Icons.my_location_rounded,
+                                      color: Color(0xFFFF6A2A),
+                                      size: 20,
+                                    ),
                               tooltip: 'Detect current location',
                               onPressed: isDetectingLocation
                                   ? null
                                   : () async {
-                                      setSheetState(() => isDetectingLocation = true);
-                                      final city = await LocationService.getCurrentCity();
+                                      setSheetState(
+                                        () => isDetectingLocation = true,
+                                      );
+                                      final city =
+                                          await LocationService.getCurrentCity();
                                       if (city != null && city.isNotEmpty) {
                                         locationController.text = city;
                                         _currentCity = city;
                                       }
-                                      setSheetState(() => isDetectingLocation = false);
+                                      setSheetState(
+                                        () => isDetectingLocation = false,
+                                      );
                                     },
                             ),
                             hintText: 'Location (e.g. Kathmandu, NY)',
@@ -1204,11 +1706,16 @@ class _FeedScreenState extends State<FeedScreen> {
                             fillColor: const Color(0xFFFBF6F2),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(color: Color(0xFFEADBCE)),
+                              borderSide: const BorderSide(
+                                color: Color(0xFFEADBCE),
+                              ),
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(color: Color(0xFFFF6A2A), width: 1.8),
+                              borderSide: const BorderSide(
+                                color: Color(0xFFFF6A2A),
+                                width: 1.8,
+                              ),
                             ),
                           ),
                         ),
@@ -1219,18 +1726,31 @@ class _FeedScreenState extends State<FeedScreen> {
                             child: ListView.separated(
                               scrollDirection: Axis.horizontal,
                               itemCount: currentPhotos.length,
-                              separatorBuilder: (_, _) => const SizedBox(width: 8),
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: 8),
                               itemBuilder: (ctx, idx) => Stack(
                                 children: [
                                   ClipRRect(
                                     borderRadius: BorderRadius.circular(12),
-                                    child: Image.network(
-                                      ApiConfig.resolveImageUrl(currentPhotos[idx]),
+                                    child: CachedNetworkImage(
+                                      imageUrl: ApiConfig.resolveImageUrl(
+                                        currentPhotos[idx],
+                                      ),
                                       width: 80,
                                       height: 80,
                                       fit: BoxFit.cover,
-                                      errorBuilder: (_, _, _) => Container(
+                                      memCacheWidth: 240,
+                                      fadeInDuration: const Duration(
+                                        milliseconds: 150,
+                                      ),
+                                      placeholder: (_, _) => Container(
                                         width: 80,
+                                        height: 80,
+                                        color: const Color(0xFFF0DFD7),
+                                      ),
+                                      errorWidget: (_, _, _) => Container(
+                                        width: 80,
+                                        height: 80,
                                         color: const Color(0xFFF0DFD7),
                                         child: const Icon(Icons.image_rounded),
                                       ),
@@ -1251,7 +1771,11 @@ class _FeedScreenState extends State<FeedScreen> {
                                           color: Colors.black54,
                                           shape: BoxShape.circle,
                                         ),
-                                        child: const Icon(Icons.close_rounded, color: Colors.white, size: 14),
+                                        child: const Icon(
+                                          Icons.close_rounded,
+                                          color: Colors.white,
+                                          size: 14,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -1266,22 +1790,36 @@ class _FeedScreenState extends State<FeedScreen> {
                               ? null
                               : () async {
                                   final remaining = 6 - currentPhotos.length;
-                                  final pickedList = await _picker.pickMultiImage(limit: remaining);
+                                  final pickedList = await _picker
+                                      .pickMultiImage(
+                                        limit: remaining,
+                                        imageQuality: 85,
+                                        maxWidth: 2048,
+                                        maxHeight: 2048,
+                                      );
                                   if (pickedList.isNotEmpty) {
                                     setSheetState(() => isUploading = true);
-                                    for (final picked in pickedList.take(remaining)) {
+                                    for (final picked in pickedList.take(
+                                      remaining,
+                                    )) {
+                                      final preparedImage =
+                                          await _prepareFeedImage(picked);
+
                                       final res = await ApiClient().uploadPhoto(
-                                        picked,
+                                        preparedImage,
                                         forFeed: true,
                                       );
                                       if (res.isSuccess && res.data != null) {
                                         currentPhotos.add(res.data!);
                                       } else {
                                         if (ctx.mounted) {
-                                          ScaffoldMessenger.of(ctx).showSnackBar(
+                                          ScaffoldMessenger.of(
+                                            ctx,
+                                          ).showSnackBar(
                                             SnackBar(
                                               content: Text(
-                                                res.errorMessage ?? 'Photo upload failed.',
+                                                res.errorMessage ??
+                                                    'Photo upload failed.',
                                               ),
                                             ),
                                           );
@@ -1292,14 +1830,24 @@ class _FeedScreenState extends State<FeedScreen> {
                                     setSheetState(() => isUploading = false);
                                   }
                                 },
-                          icon: const Icon(Icons.add_photo_alternate_outlined, color: Color(0xFFFF6A2A)),
+                          icon: const Icon(
+                            Icons.add_photo_alternate_outlined,
+                            color: Color(0xFFFF6A2A),
+                          ),
                           label: Text(
-                            isUploading ? 'Uploading...' : 'Add Photos (${currentPhotos.length}/6)',
-                            style: const TextStyle(color: Color(0xFFFF6A2A), fontWeight: FontWeight.w700),
+                            isUploading
+                                ? 'Uploading...'
+                                : 'Add Photos (${currentPhotos.length}/6)',
+                            style: const TextStyle(
+                              color: Color(0xFFFF6A2A),
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                           style: OutlinedButton.styleFrom(
                             side: const BorderSide(color: Color(0xFFFF6A2A)),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
                           ),
                         ),
                         const SizedBox(height: AppSpacing.xl),
@@ -1344,7 +1892,10 @@ class _FeedScreenState extends State<FeedScreen> {
     );
   }
 
-  Widget _buildMentionSuggestionsBar(List<MentionUser> users, Function(MentionUser) onSelect) {
+  Widget _buildMentionSuggestionsBar(
+    List<MentionUser> users,
+    Function(MentionUser) onSelect,
+  ) {
     return Container(
       height: 48,
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -1357,12 +1908,29 @@ class _FeedScreenState extends State<FeedScreen> {
           return ActionChip(
             avatar: CircleAvatar(
               backgroundColor: const Color(0xFFFFE0D2),
-              backgroundImage: user.avatarUrl.isNotEmpty
-                  ? NetworkImage(ApiConfig.resolveImageUrl(user.avatarUrl))
-                  : null,
-              child: user.avatarUrl.isEmpty
-                  ? const Icon(Icons.person, size: 14, color: Color(0xFFFF6A2A))
-                  : null,
+              child: user.avatarUrl.isNotEmpty
+                  ? ClipOval(
+                      child: CachedNetworkImage(
+                        imageUrl: ApiConfig.resolveImageUrl(user.avatarUrl),
+                        width: 32,
+                        height: 32,
+                        fit: BoxFit.cover,
+                        memCacheWidth: 96,
+                        fadeInDuration: const Duration(milliseconds: 150),
+                        placeholder: (_, _) =>
+                            const ColoredBox(color: Color(0xFFFFE0D2)),
+                        errorWidget: (_, _, _) => const Icon(
+                          Icons.person,
+                          size: 14,
+                          color: Color(0xFFFF6A2A),
+                        ),
+                      ),
+                    )
+                  : const Icon(
+                      Icons.person,
+                      size: 14,
+                      color: Color(0xFFFF6A2A),
+                    ),
             ),
             label: Text(
               '@${user.displayName}',
@@ -1383,7 +1951,9 @@ class _FeedScreenState extends State<FeedScreen> {
 
   List<TextSpan> _parseSpansWithMentions(String text) {
     final spans = <TextSpan>[];
-    final tokenRegex = RegExp(r'(@[a-zA-Z0-9_\.\-]+|#[a-zA-Z0-9_]+|[^\s@#]+|\s+)');
+    final tokenRegex = RegExp(
+      r'(@[a-zA-Z0-9_\.\-]+|#[a-zA-Z0-9_]+|[^\s@#]+|\s+)',
+    );
     final matches = tokenRegex.allMatches(text);
 
     for (final match in matches) {
@@ -1431,10 +2001,7 @@ class _FeedScreenState extends State<FeedScreen> {
   Widget _buildMentionableText(String text) {
     return RichText(
       text: TextSpan(
-        style: GoogleFonts.plusJakartaSans(
-          fontSize: 13.5,
-          height: 1.4,
-        ),
+        style: GoogleFonts.plusJakartaSans(fontSize: 13.5, height: 1.4),
         children: _parseSpansWithMentions(text),
       ),
     );
@@ -1442,6 +2009,7 @@ class _FeedScreenState extends State<FeedScreen> {
 
   Widget _buildImageWidget(String photoUrl) {
     final resolvedUrl = ApiConfig.resolveImageUrl(photoUrl);
+
     if (resolvedUrl.isEmpty) {
       return Container(
         color: const Color(0xFFF3EDE8),
@@ -1451,30 +2019,31 @@ class _FeedScreenState extends State<FeedScreen> {
       );
     }
 
-    if (resolvedUrl.startsWith('http://') || resolvedUrl.startsWith('https://')) {
-      return Image.network(
-        resolvedUrl,
+    if (resolvedUrl.startsWith('http://') ||
+        resolvedUrl.startsWith('https://')) {
+      return CachedNetworkImage(
+        imageUrl: resolvedUrl,
         fit: BoxFit.cover,
-        loadingBuilder: (ctx, child, progress) {
-          if (progress == null) return child;
-          return Container(
-            color: const Color(0xFFF3EDE8),
-            child: const Center(
-              child: SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFFF6A2A)),
-                ),
-              ),
-            ),
-          );
-        },
-        errorBuilder: (ctx, err, stack) => Container(
+        placeholder: (context, url) => Container(
           color: const Color(0xFFF3EDE8),
           child: const Center(
-            child: Icon(Icons.broken_image_outlined, color: AppColors.lovyMuted),
+            child: SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFFF6A2A)),
+              ),
+            ),
+          ),
+        ),
+        errorWidget: (context, url, error) => Container(
+          color: const Color(0xFFF3EDE8),
+          child: const Center(
+            child: Icon(
+              Icons.broken_image_outlined,
+              color: AppColors.lovyMuted,
+            ),
           ),
         ),
       );
@@ -1484,10 +2053,13 @@ class _FeedScreenState extends State<FeedScreen> {
       return Image.file(
         File(photoUrl),
         fit: BoxFit.cover,
-        errorBuilder: (ctx, err, stack) => Container(
+        errorBuilder: (context, error, stackTrace) => Container(
           color: const Color(0xFFF3EDE8),
           child: const Center(
-            child: Icon(Icons.broken_image_outlined, color: AppColors.lovyMuted),
+            child: Icon(
+              Icons.broken_image_outlined,
+              color: AppColors.lovyMuted,
+            ),
           ),
         ),
       );
@@ -1514,30 +2086,52 @@ class _FeedScreenState extends State<FeedScreen> {
               child: _isLoading
                   ? const Center(
                       child: CircularProgressIndicator(
-                        valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFFF6A2A)),
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          Color(0xFFFF6A2A),
+                        ),
                       ),
                     )
                   : _posts.isEmpty
-                      ? _buildEmptyState()
-                      : RefreshIndicator(
-                          onRefresh: () async {
-                            _loadUnreadNotifications();
-                            await _loadFeed();
-                          },
-                          color: const Color(0xFFFF6A2A),
-                          child: ListView.separated(
-                            physics: const BouncingScrollPhysics(),
-                            padding: const EdgeInsets.only(bottom: 90),
-                            itemCount: _posts.length,
-                            separatorBuilder: (context, index) => Container(
-                              height: 8,
-                              color: const Color(0xFFF8F5F2),
-                            ),
-                            itemBuilder: (context, index) {
-                              return _buildFeedPostItem(_posts[index], index);
-                            },
-                          ),
+                  ? _buildEmptyState()
+                  : RefreshIndicator(
+                      onRefresh: () async {
+                        _loadUnreadNotifications();
+                        await _loadFeed(forceRefresh: true);
+                      },
+                      color: const Color(0xFFFF6A2A),
+                      child: ListView.separated(
+                        controller: _feedScrollController,
+                        physics: const AlwaysScrollableScrollPhysics(
+                          parent: BouncingScrollPhysics(),
                         ),
+                        padding: const EdgeInsets.only(bottom: 90),
+                        itemCount: _posts.length + (_isLoadingMore ? 1 : 0),
+                        separatorBuilder: (context, index) => Container(
+                          height: 8,
+                          color: const Color(0xFFF8F5F2),
+                        ),
+                        itemBuilder: (context, index) {
+                          if (index >= _posts.length) {
+                            return const Padding(
+                              padding: EdgeInsets.all(20),
+                              child: Center(
+                                child: CircularProgressIndicator(
+                                  color: Color(0xFFFF6A2A),
+                                ),
+                              ),
+                            );
+                          }
+
+                          // Keep this post's state and image widgets alive after it
+                          // scrolls off-screen. The key keeps state attached to the
+                          // same post when the list is updated.
+                          return _FeedPostKeepAlive(
+                            key: ValueKey(_posts[index].id),
+                            child: _buildFeedPostItem(_posts[index], index),
+                          );
+                        },
+                      ),
+                    ),
             ),
             if (!widget.isEmbedded) _buildBottomNav(),
           ],
@@ -1645,15 +2239,23 @@ class _FeedScreenState extends State<FeedScreen> {
                     top: -2,
                     right: -2,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1.5,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0xFFFF3B30),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                      constraints: const BoxConstraints(
+                        minWidth: 16,
+                        minHeight: 16,
+                      ),
                       child: Center(
                         child: Text(
-                          _unreadNotificationCount > 99 ? '99+' : '$_unreadNotificationCount',
+                          _unreadNotificationCount > 99
+                              ? '99+'
+                              : '$_unreadNotificationCount',
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 9,
@@ -1677,7 +2279,7 @@ class _FeedScreenState extends State<FeedScreen> {
                   ),
                   children: const [
                     TextSpan(
-                      text: 'Lövy',
+                      text: 'Lovy',
                       style: TextStyle(color: Color(0xFFFF6A2A)),
                     ),
                     TextSpan(
@@ -1762,7 +2364,9 @@ class _FeedScreenState extends State<FeedScreen> {
                           ],
                         ),
                       ),
-                      if (post.locationName.isNotEmpty || post.timeAgo.isNotEmpty || post.isEdited) ...[
+                      if (post.locationName.isNotEmpty ||
+                          post.timeAgo.isNotEmpty ||
+                          post.isEdited) ...[
                         const SizedBox(height: 2),
                         Row(
                           children: [
@@ -1788,7 +2392,10 @@ class _FeedScreenState extends State<FeedScreen> {
                               if (post.timeAgo.isNotEmpty)
                                 const Text(
                                   ' • ',
-                                  style: TextStyle(color: Color(0xFF757575), fontSize: 11.5),
+                                  style: TextStyle(
+                                    color: Color(0xFF757575),
+                                    fontSize: 11.5,
+                                  ),
                                 ),
                             ],
                             if (post.timeAgo.isNotEmpty)
@@ -1836,7 +2443,12 @@ class _FeedScreenState extends State<FeedScreen> {
           ],
           if (post.photos.isNotEmpty) ...[
             const SizedBox(height: 10),
-            _buildPostMedia(post.photos, postTitle: post.content.isNotEmpty ? post.content : post.authorName),
+            _buildPostMedia(
+              post.photos,
+              postTitle: post.content.isNotEmpty
+                  ? post.content
+                  : post.authorName,
+            ),
           ],
           const SizedBox(height: 10),
           Padding(
@@ -1849,7 +2461,9 @@ class _FeedScreenState extends State<FeedScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        post.isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                        post.isLiked
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
                         color: const Color(0xFFFF4124),
                         size: 24,
                       ),
@@ -1899,10 +2513,7 @@ class _FeedScreenState extends State<FeedScreen> {
   Widget _buildPostContentText(String text) {
     return RichText(
       text: TextSpan(
-        style: GoogleFonts.plusJakartaSans(
-          fontSize: 14.5,
-          height: 1.45,
-        ),
+        style: GoogleFonts.plusJakartaSans(fontSize: 14.5, height: 1.45),
         children: _parseSpansWithMentions(text),
       ),
     );
@@ -2044,7 +2655,9 @@ class _FeedScreenState extends State<FeedScreen> {
 
   Widget _buildNavItem(int index, IconData icon, String label) {
     final isSelected = index == 3;
-    final color = isSelected ? const Color(0xFFFF6A2A) : const Color(0xFF757575);
+    final color = isSelected
+        ? const Color(0xFFFF6A2A)
+        : const Color(0xFF757575);
 
     return InkWell(
       onTap: () {
@@ -2066,11 +2679,7 @@ class _FeedScreenState extends State<FeedScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              icon,
-              color: color,
-              size: 24,
-            ),
+            Icon(icon, color: color, size: 24),
             const SizedBox(height: 3),
             Text(
               label,
@@ -2084,5 +2693,28 @@ class _FeedScreenState extends State<FeedScreen> {
         ),
       ),
     );
+  }
+}
+
+/// Keeps an individual feed post mounted when it moves outside the viewport.
+/// This lets its CachedNetworkImage widgets retain their state while scrolling.
+class _FeedPostKeepAlive extends StatefulWidget {
+  final Widget child;
+
+  const _FeedPostKeepAlive({super.key, required this.child});
+
+  @override
+  State<_FeedPostKeepAlive> createState() => _FeedPostKeepAliveState();
+}
+
+class _FeedPostKeepAliveState extends State<_FeedPostKeepAlive>
+    with AutomaticKeepAliveClientMixin<_FeedPostKeepAlive> {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

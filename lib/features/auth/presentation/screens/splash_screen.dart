@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import '../../../../core/constants/app_assets.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -33,14 +35,31 @@ class _SplashScreenState extends State<SplashScreen> {
     _navigationTimer = Timer(widget.delay, _checkSessionAndNavigate);
   }
 
+  Future<void> _navigateToGuestEntry() async {
+    final prefs = await SharedPreferences.getInstance();
+
+    final hasAccepted = prefs.getBool('lovydate_consent_accepted') ?? false;
+
+    if (!mounted) return;
+
+    Navigator.of(context).pushReplacementNamed(
+      hasAccepted ? AuthRoutes.welcome : AuthRoutes.consent,
+    );
+  }
+
   Future<void> _checkSessionAndNavigate() async {
     if (!mounted) return;
-    if (_connectionFailed) setState(() => _connectionFailed = false);
+
+    if (_connectionFailed) {
+      setState(() => _connectionFailed = false);
+    }
+
     final client = widget.apiClient ?? ApiClient();
     final token = client.accessToken;
 
+    // No saved session: check whether the user has accepted consent.
     if (token == null || token.isEmpty) {
-      Navigator.of(context).pushReplacementNamed(AuthRoutes.welcome);
+      await _navigateToGuestEntry();
       return;
     }
 
@@ -48,10 +67,12 @@ class _SplashScreenState extends State<SplashScreen> {
       final res =
           await (widget.onboardingLoader?.call(client) ??
               client.get('/onboarding'));
+
       if (!mounted) return;
 
       if (res.isSuccess && res.data != null) {
         final dynamic data = res.data;
+
         final bool isCompleted =
             data is Map<String, dynamic> && data['onboardingCompleted'] == true;
 
@@ -63,16 +84,19 @@ class _SplashScreenState extends State<SplashScreen> {
           return;
         }
       }
+
       if (res.errorCode == 'UNAUTHORIZED' ||
           res.errorCode == 'SESSION_INVALID' ||
           res.errorCode == 'ACCOUNT_INACTIVE') {
         await client.clearTokens();
+
         if (!mounted) return;
-        Navigator.of(context).pushReplacementNamed(AuthRoutes.welcome);
+
+        await _navigateToGuestEntry();
         return;
       }
     } catch (_) {
-      // The response below handles both transport and server failures.
+      // The response below handles transport and server failures.
     }
 
     if (mounted) {
@@ -115,6 +139,7 @@ class _SplashScreenState extends State<SplashScreen> {
         ),
       );
     }
+
     final size = MediaQuery.of(context).size;
     final double bottomIllustrationHeight = size.height * 0.44;
 

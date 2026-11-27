@@ -82,17 +82,48 @@ class _EmailAuthScreenState extends State<EmailAuthScreen> {
       if (!mounted) return;
 
       if (!res.requiresOtp) {
-        Navigator.of(context).pushNamedAndRemoveUntil(
-          AuthRoutes.discover,
-          (route) => false,
-        );
+        Navigator.of(
+          context,
+        ).pushNamedAndRemoveUntil(AuthRoutes.discover, (route) => false);
       } else {
+        await showDialog<void>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            icon: const Icon(
+              Icons.mark_email_read_rounded,
+              color: Color(0xFFFF6A2A),
+              size: 42,
+            ),
+            title: const Text('Check your email'),
+            content: const Text(
+              'We’ve sent a verification code to your email address.\n\n'
+              'Please check your inbox. If you don’t receive the code, '
+              'check your Spam or Junk folder.',
+              textAlign: TextAlign.center,
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text(
+                  'Got it',
+                  style: TextStyle(
+                    color: Color(0xFFFF6A2A),
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+
+        if (!mounted) return;
+
         Navigator.of(context).pushNamed(
           AuthRoutes.emailOtp,
-          arguments: {
-            'email': email,
-            'password': password,
-          },
+          arguments: {'email': email, 'password': password},
         );
       }
     } catch (e) {
@@ -230,10 +261,15 @@ class _EmailAuthScreenState extends State<EmailAuthScreen> {
                           alignment: Alignment.centerRight,
                           child: TextButton(
                             onPressed: () {
-                              Navigator.of(context).pushNamed(AuthRoutes.forgotPassword);
+                              Navigator.of(
+                                context,
+                              ).pushNamed(AuthRoutes.forgotPassword);
                             },
                             style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 2,
+                              ),
                               minimumSize: Size.zero,
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),

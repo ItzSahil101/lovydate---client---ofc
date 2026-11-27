@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/widgets/lovy_primary_button.dart';
 import '../../../auth/auth_routes.dart';
+import '../../../compatibility/presentation/screens/compatibility_questionnaire_screen.dart';
 import '../../data/onboarding_repository.dart';
 import '../../models/profile_draft.dart';
 import '../steps/step1_basic_info.dart';
@@ -32,6 +34,7 @@ class _ProfileOnboardingScreenState extends State<ProfileOnboardingScreen> {
   late final PageController _pageController;
   late final OnboardingRepository _onboardingRepo;
   late final ProfileDraft _draft;
+
   int _currentStepIndex = 0;
   bool _isSubmitting = false;
 
@@ -98,27 +101,37 @@ class _ProfileOnboardingScreenState extends State<ProfileOnboardingScreen> {
 
   Future<bool> _recoverRejectedSession(OnboardingSaveResult result) async {
     if (!_isRejectedSession(result)) return false;
+
     await _onboardingRepo.clearSession();
+
     if (!mounted) return true;
+
     Navigator.of(
       context,
     ).pushNamedAndRemoveUntil(AuthRoutes.welcome, (route) => false);
+
     return true;
   }
 
   Future<void> _nextStep() async {
     setState(() => _isSubmitting = true);
+
     final result = await _syncCurrentStepData();
+
     if (!mounted) return;
+
     if (!result.isSuccess) {
       if (await _recoverRejectedSession(result)) return;
       if (!mounted) return;
+
       setState(() => _isSubmitting = false);
+
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Could not save this step. Please try again.'),
         ),
       );
+
       return;
     }
 
@@ -127,9 +140,24 @@ class _ProfileOnboardingScreenState extends State<ProfileOnboardingScreen> {
         duration: const Duration(milliseconds: 320),
         curve: Curves.easeInOut,
       );
-      if (mounted) setState(() => _isSubmitting = false);
+
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
     } else {
-      await _finishOnboarding(alreadySubmitting: true);
+      final preferencesCompleted = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => const CompatibilityQuestionnaireScreen(),
+        ),
+      );
+
+      if (!mounted) return;
+
+      if (preferencesCompleted == true) {
+        await _finishOnboarding(alreadySubmitting: true);
+      } else {
+        setState(() => _isSubmitting = false);
+      }
     }
   }
 
@@ -145,10 +173,15 @@ class _ProfileOnboardingScreenState extends State<ProfileOnboardingScreen> {
   }
 
   Future<void> _finishOnboarding({bool alreadySubmitting = false}) async {
-    if (!alreadySubmitting) setState(() => _isSubmitting = true);
+    if (!alreadySubmitting) {
+      setState(() => _isSubmitting = true);
+    }
+
     try {
       final result = await _onboardingRepo.completeOnboarding();
+
       if (!mounted) return;
+
       if (result.isSuccess) {
         Navigator.of(
           context,
@@ -157,6 +190,7 @@ class _ProfileOnboardingScreenState extends State<ProfileOnboardingScreen> {
         return;
       } else {
         if (!mounted) return;
+
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Could not complete your profile. Please try again.'),
@@ -165,6 +199,7 @@ class _ProfileOnboardingScreenState extends State<ProfileOnboardingScreen> {
       }
     } catch (_) {
       if (!mounted) return;
+
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Could not complete your profile. Please try again.'),

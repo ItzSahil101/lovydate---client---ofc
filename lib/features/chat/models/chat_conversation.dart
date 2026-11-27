@@ -1,4 +1,4 @@
-import '../../../../core/network/api_config.dart';
+import '../../../core/network/api_config.dart';
 
 class ChatConversation {
   final String id;

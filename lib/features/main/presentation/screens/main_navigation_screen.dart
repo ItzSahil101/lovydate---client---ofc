@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+
+import '../../../../core/services/app_events.dart';
 import '../../../chat/presentation/screens/chat_list_screen.dart';
 import '../../../discover/presentation/screens/discover_screen.dart';
 import '../../../feed/presentation/screens/feed_screen.dart';
 import '../../../matches/presentation/screens/matches_screen.dart';
 import '../../../profile/presentation/screens/profile_screen.dart';
-import '../../../../core/services/app_events.dart';
 
 class MainNavigationScreen extends StatefulWidget {
   final int initialIndex;
@@ -22,15 +23,18 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialIndex;
+    _currentIndex = widget.initialIndex.clamp(0, 4);
   }
 
   void _onTabSelected(int index) {
+    if (index < 0 || index > 4) return;
+
     if (index == 1) {
       AppEvents.emit(AppEvent.matchesChanged);
     } else if (index == 2) {
       AppEvents.emit(AppEvent.conversationsChanged);
     }
+
     if (_currentIndex != index) {
       setState(() {
         _currentIndex = index;
@@ -46,8 +50,16 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         index: _currentIndex,
         children: [
           DiscoverScreen(onTabSelected: _onTabSelected, isEmbedded: true),
-          MatchesScreen(onTabSelected: _onTabSelected, isEmbedded: true),
-          ChatListScreen(onTabSelected: _onTabSelected, isEmbedded: true),
+          MatchesScreen(
+            onTabSelected: _onTabSelected,
+            isEmbedded: true,
+            isActive: _currentIndex == 1,
+          ),
+          ChatListScreen(
+            onTabSelected: _onTabSelected,
+            isEmbedded: true,
+            isActive: _currentIndex == 2,
+          ),
           FeedScreen(onTabSelected: _onTabSelected, isEmbedded: true),
           ProfileScreen(onTabSelected: _onTabSelected, isEmbedded: true),
         ],

@@ -2,6 +2,7 @@ import '../../../core/network/api_client.dart';
 import '../../profile/models/user_profile.dart';
 import '../models/feed_post.dart';
 import '../models/post_comment.dart';
+import 'package:flutter/foundation.dart';
 
 class MentionUser {
   final String userId;
@@ -23,10 +24,17 @@ class MentionUser {
       userId: json['userId']?.toString() ?? '',
       displayName: json['displayName']?.toString() ?? '',
       avatarUrl: json['avatarUrl']?.toString() ?? '',
-      age: json['age'] is int ? json['age'] : 0,
+      age: json['age'] is num ? (json['age'] as num).toInt() : 0,
       city: json['city']?.toString() ?? '',
     );
   }
+}
+
+class FeedPage {
+  final List<FeedPost> items;
+  final bool hasMore;
+
+  const FeedPage({required this.items, required this.hasMore});
 }
 
 class FeedRepository {
@@ -44,6 +52,19 @@ class FeedRepository {
     return DateTime.now().difference(_cacheTimestamp!) < cacheTtl;
   }
 
+  // Sort posts from newest to oldest.
+  static List<FeedPost> _sortNewestFirst(List<FeedPost> posts) {
+    posts.sort((a, b) {
+      if (a.createdAt == null && b.createdAt == null) return 0;
+      if (a.createdAt == null) return 1;
+      if (b.createdAt == null) return -1;
+
+      return b.createdAt!.compareTo(a.createdAt!);
+    });
+
+    return posts;
+  }
+
   static void invalidateCache() {
     _cachedFeed = null;
     _cacheTimestamp = null;
@@ -51,7 +72,9 @@ class FeedRepository {
 
   static void updateCachedPost(FeedPost updatedPost) {
     if (_cachedFeed == null) return;
+
     final index = _cachedFeed!.indexWhere((p) => p.id == updatedPost.id);
+
     if (index != -1) {
       _cachedFeed![index] = updatedPost;
     }
@@ -70,16 +93,20 @@ class FeedRepository {
     _cachedFeed?.removeWhere((p) => p.id == postId);
   }
 
-  /// Preload feed into memory cache before app launches with 5-minute TTL.
+  /// Preload feed into memory cache.
   static Future<List<FeedPost>> preloadFeed({ApiClient? apiClient}) async {
     final client = apiClient ?? ApiClient();
+
     if (client.token == null || client.token!.isEmpty) {
       return [];
     }
+
     try {
       final response = await client.get('/feed');
+
       if (response.isSuccess && response.data != null) {
         List<dynamic> items = [];
+
         if (response.data is List) {
           items = response.data as List<dynamic>;
         } else if (response.data is Map<String, dynamic> &&
@@ -87,15 +114,20 @@ class FeedRepository {
           items = response.data['items'] as List<dynamic>;
         }
 
-        final posts = items
-            .map((item) => FeedPost.fromJson(item as Map<String, dynamic>))
-            .toList();
+        final posts = _sortNewestFirst(
+          items
+              .map((item) => FeedPost.fromJson(item as Map<String, dynamic>))
+              .toList(),
+        );
+
         _cachedFeed = posts;
         _cacheTimestamp = DateTime.now();
-        return posts;
+
+        return List<FeedPost>.from(posts);
       }
     } catch (_) {}
-    return _cachedFeed ?? [];
+
+    return _sortNewestFirst(List<FeedPost>.from(_cachedFeed ?? []));
   }
 
   FeedRepository({ApiClient? apiClient})
@@ -104,22 +136,26 @@ class FeedRepository {
   Future<FeedPost?> fetchPostById(String postId) async {
     try {
       final response = await _apiClient.get('/feed/$postId');
+
       if (response.isSuccess && response.data != null) {
         return FeedPost.fromJson(response.data as Map<String, dynamic>);
       }
     } catch (_) {}
+
     return null;
   }
 
   Future<List<FeedPost>> fetchFeed({bool forceRefresh = false}) async {
     if (!forceRefresh && isCacheValid && _cachedFeed != null) {
-      return List<FeedPost>.from(_cachedFeed!);
+      return _sortNewestFirst(List<FeedPost>.from(_cachedFeed!));
     }
 
     try {
       final response = await _apiClient.get('/feed');
+
       if (response.isSuccess && response.data != null) {
         List<dynamic> items = [];
+
         if (response.data is List) {
           items = response.data as List<dynamic>;
         } else if (response.data is Map<String, dynamic> &&
@@ -127,15 +163,101 @@ class FeedRepository {
           items = response.data['items'] as List<dynamic>;
         }
 
-        final posts = items
-            .map((item) => FeedPost.fromJson(item as Map<String, dynamic>))
-            .toList();
+        final posts = _sortNewestFirst(
+          items
+              .map((item) => FeedPost.fromJson(item as Map<String, dynamic>))
+              .toList(),
+        );
+
         _cachedFeed = posts;
         _cacheTimestamp = DateTime.now();
-        return posts;
+
+        return List<FeedPost>.from(posts);
       }
     } catch (_) {}
-    return _cachedFeed ?? [];
+
+    return _sortNewestFirst(List<FeedPost>.from(_cachedFeed ?? []));
+  }
+
+  Future<FeedPage> fetchFeedPage({
+    int page = 1,
+    int limit = 15,
+    bool forceRefresh = false,
+  }) async {
+    if (page == 1 && !forceRefresh && isCacheValid && _cachedFeed != null) {
+      final cached = List<FeedPost>.from(_cachedFeed!);
+
+      return FeedPage(
+        items: cached.take(limit).toList(),
+        hasMore: cached.length >= limit,
+      );
+    }
+
+    try {
+      final response = await _apiClient.get('/feed?limit=$limit&page=$page');
+
+      if (!response.isSuccess || response.data == null) {
+        lastErrorMessage =
+            '${response.errorCode ?? 'API_ERROR'}: '
+            '${response.errorMessage ?? 'No response data'}';
+        debugPrint('FEED API ERROR: $lastErrorMessage');
+
+        return FeedPage(
+          items: page == 1 ? List<FeedPost>.from(_cachedFeed ?? []) : [],
+          hasMore: false,
+        );
+      }
+
+      final data = response.data;
+      List<dynamic> rawItems = [];
+      bool? serverHasMore;
+
+      if (data is List) {
+        rawItems = data;
+      } else if (data is Map && data['items'] is List) {
+        rawItems = data['items'] as List<dynamic>;
+        serverHasMore = data['hasMore'] as bool?;
+      }
+
+      final posts = rawItems
+          .map(
+            (item) => FeedPost.fromJson(Map<String, dynamic>.from(item as Map)),
+          )
+          .toList();
+
+      if (page == 1) {
+        _cachedFeed = List<FeedPost>.from(posts);
+        _cacheTimestamp = DateTime.now();
+      } else {
+        final combined = List<FeedPost>.from(_cachedFeed ?? []);
+        final existingIds = combined.map((post) => post.id).toSet();
+
+        for (final post in posts) {
+          if (existingIds.add(post.id)) {
+            combined.add(post);
+          }
+        }
+
+        _cachedFeed = combined;
+        _cacheTimestamp ??= DateTime.now();
+      }
+
+      lastErrorMessage = null;
+
+      return FeedPage(
+        items: posts,
+        hasMore: serverHasMore ?? posts.length >= limit,
+      );
+    } catch (e, stackTrace) {
+      lastErrorMessage = e.toString();
+      debugPrint('FEED ERROR: $e');
+      debugPrintStack(stackTrace: stackTrace);
+
+      return FeedPage(
+        items: page == 1 ? List<FeedPost>.from(_cachedFeed ?? []) : [],
+        hasMore: false,
+      );
+    }
   }
 
   Future<bool> toggleLike(String postId) async {
@@ -153,6 +275,7 @@ class FeedRepository {
     String? locationName,
   }) async {
     lastErrorMessage = null;
+
     try {
       final response = await _apiClient.post(
         '/feed',
@@ -162,15 +285,19 @@ class FeedRepository {
           'locationName': locationName ?? '',
         },
       );
+
       if (response.isSuccess && response.data != null) {
         final post = FeedPost.fromJson(response.data as Map<String, dynamic>);
+
         addCachedPost(post);
         return post;
       }
+
       lastErrorMessage = response.errorMessage;
     } catch (error) {
       lastErrorMessage = error.toString();
     }
+
     return null;
   }
 
@@ -181,6 +308,7 @@ class FeedRepository {
     String? locationName,
   }) async {
     lastErrorMessage = null;
+
     try {
       final response = await _apiClient.put(
         '/feed/$postId',
@@ -190,35 +318,46 @@ class FeedRepository {
           'locationName': locationName ?? '',
         },
       );
+
       if (response.isSuccess && response.data != null) {
         final post = FeedPost.fromJson(response.data as Map<String, dynamic>);
+
         updateCachedPost(post);
         return post;
       }
+
       lastErrorMessage = response.errorMessage;
     } catch (error) {
       lastErrorMessage = error.toString();
     }
+
     return null;
   }
 
   Future<bool> deletePost(String postId) async {
     try {
       final response = await _apiClient.delete('/feed/$postId');
+
       if (response.isSuccess) {
         removeCachedPost(postId);
       }
+
       return response.isSuccess;
     } catch (_) {
       return false;
     }
   }
 
-  Future<bool> reportPost(String postId, {String reason = 'Inappropriate content'}) async {
+  Future<bool> reportPost(
+    String postId, {
+    String reason = 'Inappropriate content',
+  }) async {
     try {
-      final response = await _apiClient.post('/feed/$postId/report', body: {
-        'reason': reason,
-      });
+      final response = await _apiClient.post(
+        '/feed/$postId/report',
+        body: {'reason': reason},
+      );
+
       return response.isSuccess;
     } catch (_) {
       return false;
@@ -228,34 +367,51 @@ class FeedRepository {
   Future<List<PostComment>> fetchComments(String postId) async {
     try {
       final response = await _apiClient.get('/feed/$postId/comments');
+
       if (response.isSuccess && response.data is List) {
         return (response.data as List)
-            .map((c) => PostComment.fromJson(c as Map<String, dynamic>))
+            .map(
+              (comment) =>
+                  PostComment.fromJson(comment as Map<String, dynamic>),
+            )
             .toList();
       }
     } catch (_) {}
+
     return [];
   }
 
-  Future<PostComment?> addComment(String postId, String text, {String? parentCommentId}) async {
+  Future<PostComment?> addComment(
+    String postId,
+    String text, {
+    String? parentCommentId,
+  }) async {
     try {
-      final body = <String, dynamic>{
-        'commentText': text,
-      };
+      final body = <String, dynamic>{'commentText': text};
+
       if (parentCommentId != null && parentCommentId.isNotEmpty) {
         body['parentCommentId'] = parentCommentId;
       }
-      final response = await _apiClient.post('/feed/$postId/comments', body: body);
+
+      final response = await _apiClient.post(
+        '/feed/$postId/comments',
+        body: body,
+      );
+
       if (response.isSuccess && response.data != null) {
         return PostComment.fromJson(response.data as Map<String, dynamic>);
       }
     } catch (_) {}
+
     return null;
   }
 
   Future<bool> deleteComment(String postId, String commentId) async {
     try {
-      final response = await _apiClient.delete('/feed/$postId/comments/$commentId');
+      final response = await _apiClient.delete(
+        '/feed/$postId/comments/$commentId',
+      );
+
       return response.isSuccess;
     } catch (_) {
       return false;
@@ -264,23 +420,31 @@ class FeedRepository {
 
   Future<List<MentionUser>> searchUsers(String query) async {
     try {
-      final response = await _apiClient.get('/profiles/search?q=${Uri.encodeComponent(query)}');
+      final response = await _apiClient.get(
+        '/profiles/search?q=${Uri.encodeComponent(query)}',
+      );
+
       if (response.isSuccess && response.data is List) {
         return (response.data as List)
-            .map((u) => MentionUser.fromJson(u as Map<String, dynamic>))
+            .map((user) => MentionUser.fromJson(user as Map<String, dynamic>))
             .toList();
       }
     } catch (_) {}
+
     return [];
   }
 
   Future<UserProfile?> getProfileByName(String name) async {
     try {
-      final response = await _apiClient.get('/profiles/by-name/${Uri.encodeComponent(name)}');
+      final response = await _apiClient.get(
+        '/profiles/by-name/${Uri.encodeComponent(name)}',
+      );
+
       if (response.isSuccess && response.data != null) {
         return UserProfile.fromJson(response.data as Map<String, dynamic>);
       }
     } catch (_) {}
+
     return null;
   }
 }
