@@ -14,6 +14,7 @@ import '../../../profile/models/user_profile.dart';
 import '../../../profile/presentation/screens/user_profile_detail_screen.dart';
 import '../../data/discovery_repository.dart';
 import '../../models/discovery_candidate.dart';
+import '../widgets/progressive_discover_image.dart';
 import '../../models/discovery_filters.dart';
 import '../widgets/discovery_filter_sheet.dart';
 import 'compatibility_analysis_screen.dart';
@@ -47,6 +48,11 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   bool _hasAppliedFilters = false;
   int _currentTabIndex = 0;
   int _cardIndex = 0;
+  int _activePhotoIndex = 0;
+  bool _isActionInProgress = false;
+  DiscoveryCandidate? _lastActionCandidate;
+  String? _lastActionType;
+  int? _lastActionIndex;
   String? _loadingCompatibilityUserId;
 
   bool _showGuidance = false;
@@ -114,13 +120,6 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     if (profile != null && mounted) {
       setState(() {
         _myProfile = profile;
-        if (_filters.gender == 'Everyone') {
-          if (profile.gender == 'Man' || profile.gender == 'Men') {
-            _filters = _filters.copyWith(gender: 'Women');
-          } else if (profile.gender == 'Woman' || profile.gender == 'Women') {
-            _filters = _filters.copyWith(gender: 'Men');
-          }
-        }
       });
     }
   }
@@ -139,6 +138,39 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     }
   }
 
+  Future<void> _resetDiscovery() async {
+    if (_isLoading || _isActionInProgress) return;
+
+    setState(() {
+      _isLoading = true;
+      _filters = const DiscoveryFilters();
+      _hasAppliedFilters = false;
+      _cardIndex = 0;
+      _activePhotoIndex = 0;
+      _lastActionCandidate = null;
+      _lastActionType = null;
+      _lastActionIndex = null;
+    });
+
+    final items = await _discoveryRepo.resetFeed();
+
+    if (!mounted) return;
+
+    setState(() {
+      _candidates = items;
+      _cardIndex = 0;
+      _activePhotoIndex = 0;
+      _isLoading = false;
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Discover has been reset.'),
+        duration: Duration(milliseconds: 900),
+      ),
+    );
+  }
+
   void _openFilters() {
     DiscoveryFilterSheet.show(
       context,
@@ -154,47 +186,112 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   }
 
   Future<void> _handleLike() async {
-    if (_cardIndex >= _candidates.length) return;
+    if (_isActionInProgress || _cardIndex >= _candidates.length) return;
+
     final candidate = _candidates[_cardIndex];
+    final originalIndex = _cardIndex;
 
     setState(() {
+      _isActionInProgress = true;
       _cardIndex++;
+      _activePhotoIndex = 0;
     });
 
-    final result = await _discoveryRepo.sendLike(candidate.id);
+    try {
+      final result = await _discoveryRepo.sendLike(candidate.id);
+      if (!mounted) return;
 
-    if (!result.isSuccess && mounted) {
-      setState(
-        () => _cardIndex = (_cardIndex - 1).clamp(0, _candidates.length),
-      );
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result.errorMessage ?? 'Could not send like. Please try again.',
+      if (result.isSuccess) {
+        setState(() {
+          _lastActionCandidate = candidate;
+          _lastActionType = 'like';
+          _lastActionIndex = originalIndex;
+        });
+      } else {
+        setState(() {
+          _cardIndex = originalIndex;
+          _activePhotoIndex = 0;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              result.errorMessage ?? 'Could not send like. Please try again.',
+            ),
           ),
+        );
+        return;
+      }
+
+      if (result.isMatch) {
+        AppEvents.matchCreated();
+        _showMatchCelebration(candidate, result.conversationId);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Liked ${candidate.displayName}!'),
+            duration: const Duration(milliseconds: 900),
+            backgroundColor: const Color(0xFFFF6A2A),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isActionInProgress = false);
+    }
+  }
+
+  Future<void> _handleUndo() async {
+    if (_isActionInProgress ||
+        _lastActionCandidate == null ||
+        _lastActionType == null ||
+        _lastActionIndex == null) {
+      return;
+    }
+
+    setState(() => _isActionInProgress = true);
+
+    try {
+      final result = await _discoveryRepo.undoLatestAction();
+      if (!mounted) return;
+
+      if (!result.isSuccess) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              result.errorMessage ?? 'Could not undo the last action.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      setState(() {
+        final candidate = _lastActionCandidate!;
+        final actionType = _lastActionType!;
+        final actionIndex = _lastActionIndex!;
+
+        if (actionType == 'pass') {
+          _candidates.insert(
+            actionIndex.clamp(0, _candidates.length),
+            candidate,
+          );
+        }
+
+        _cardIndex = actionIndex.clamp(0, _candidates.length - 1);
+        _activePhotoIndex = 0;
+        _lastActionCandidate = null;
+        _lastActionType = null;
+        _lastActionIndex = null;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Last action undone.'),
+          duration: Duration(milliseconds: 900),
         ),
       );
-    } else if (result.isMatch && mounted) {
-      AppEvents.matchCreated();
-      _showMatchCelebration(candidate, result.conversationId);
-    } else if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              const Icon(Icons.favorite_rounded, color: Colors.white, size: 18),
-              const SizedBox(width: 8),
-              Text('Liked ${candidate.displayName}!'),
-            ],
-          ),
-          duration: const Duration(milliseconds: 900),
-          backgroundColor: const Color(0xFFFF6A2A),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      );
+    } finally {
+      if (mounted) setState(() => _isActionInProgress = false);
     }
   }
 
@@ -215,7 +312,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'Congratulations! ÃƒÆ’Ã‚Â°Ãƒâ€¦Ã‚Â¸Ãƒâ€¦Ã‚Â½ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â°',
+              'Congratulations!',
               style: GoogleFonts.fredoka(
                 fontSize: 26,
                 fontWeight: FontWeight.w700,
@@ -325,10 +422,12 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                   ),
                   child: ClipOval(
                     child: candidate.photos.isNotEmpty
-                        ? Image.network(
-                            ApiConfig.resolveImageUrl(candidate.photos.first),
+                        ? ProgressiveDiscoverImage(
+                            photo: candidate.photoAssets.isNotEmpty
+                                ? candidate.photoAssets.first
+                                : DiscoveryPhoto(url: candidate.photos.first),
                             fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => Container(
+                            placeholder: Container(
                               color: const Color(0xFFF3EDE8),
                               child: const Icon(
                                 Icons.person,
@@ -438,16 +537,48 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   }
 
   Future<void> _handlePass() async {
-    if (_cardIndex >= _candidates.length) return;
-    final candidate = _candidates[_cardIndex];
+    if (_isActionInProgress || _cardIndex >= _candidates.length) return;
+
+    final originalIndex = _cardIndex;
+    final candidate = _candidates[originalIndex];
+
     setState(() {
-      _candidates.removeAt(_cardIndex);
+      _isActionInProgress = true;
+      _candidates.removeAt(originalIndex);
+      _activePhotoIndex = 0;
       if (_cardIndex >= _candidates.length && _cardIndex > 0) {
         _cardIndex = _candidates.length - 1;
       }
     });
-    // Send pass in background
-    _discoveryRepo.sendPass(candidate.id);
+
+    try {
+      final result = await _discoveryRepo.sendPass(candidate.id);
+      if (!mounted) return;
+
+      if (result.isSuccess) {
+        setState(() {
+          _lastActionCandidate = candidate;
+          _lastActionType = 'pass';
+          _lastActionIndex = originalIndex;
+        });
+      } else {
+        setState(() {
+          _candidates.insert(originalIndex, candidate);
+          _cardIndex = originalIndex;
+          _activePhotoIndex = 0;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              result.errorMessage ??
+                  'Could not pass this profile. Please try again.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isActionInProgress = false);
+    }
   }
 
   void _openCandidateProfile(DiscoveryCandidate candidate) {
@@ -568,8 +699,10 @@ class _DiscoverScreenState extends State<DiscoverScreen>
               color: Color(0xFFFF6A2A),
               size: 24,
             ),
-            tooltip: 'Refresh Discover',
-            onPressed: () => _loadCandidates(),
+            tooltip: 'Reset Discover',
+            onPressed: _isLoading || _isActionInProgress
+                ? null
+                : _resetDiscovery,
           ),
         ],
       ),
@@ -577,7 +710,16 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   }
 
   Widget _buildCandidateCard(DiscoveryCandidate candidate) {
-    final photoUrl = candidate.photos.isNotEmpty ? candidate.photos.first : '';
+    final activePhotoIndex = _activePhotoIndex.clamp(
+      0,
+      candidate.photos.isEmpty ? 0 : candidate.photos.length - 1,
+    );
+    final photoUrl = candidate.photos.isNotEmpty
+        ? candidate.photos[activePhotoIndex]
+        : '';
+    final photoAsset = candidate.photoAssets.length > activePhotoIndex
+        ? candidate.photoAssets[activePhotoIndex]
+        : DiscoveryPhoto(url: photoUrl);
     final mediaQuery = MediaQuery.of(context);
     final imageCacheWidth =
         ((mediaQuery.size.width - (AppSpacing.lg * 2)) *
@@ -639,39 +781,77 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    GestureDetector(
-                      onTap: () => _openCandidateProfile(candidate),
-                      child: photoUrl.isNotEmpty
-                          ? Image.network(
-                              ApiConfig.resolveImageUrl(photoUrl),
-                              fit: BoxFit.cover,
-                              cacheWidth: imageCacheWidth,
-                              filterQuality: FilterQuality.medium,
-                              errorBuilder: (ctx, err, stack) => Container(
-                                color: const Color(0xFFF3EDE8),
-                                child: const Center(
-                                  child: Icon(
-                                    Icons.person_rounded,
-                                    size: 80,
-                                    color: Color(0xFFD6CDC7),
+                    Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        GestureDetector(
+                          onTap: () => _openCandidateProfile(candidate),
+                          child: photoUrl.isNotEmpty
+                              ? ProgressiveDiscoverImage(
+                                  photo: photoAsset,
+                                  fit: BoxFit.cover,
+                                  cacheWidth: imageCacheWidth,
+                                  placeholder: _buildPhotoPlaceholder(),
+                                )
+                              : _buildPhotoPlaceholder(),
+                        ),
+                        if (candidate.photos.length > 1) ...[
+                          Positioned(
+                            top: 12,
+                            left: 12,
+                            right: 12,
+                            child: Row(
+                              children: List.generate(candidate.photos.length, (
+                                index,
+                              ) {
+                                return Expanded(
+                                  child: Container(
+                                    height: 3,
+                                    margin: const EdgeInsets.symmetric(
+                                      horizontal: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: index == _activePhotoIndex
+                                          ? Colors.white
+                                          : Colors.white.withValues(alpha: 0.4),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
                                   ),
-                                ),
-                              ),
-                            )
-                          : Container(
-                              color: const Color(0xFFF3EDE8),
-                              child: const Center(
-                                child: Icon(
-                                  Icons.person_rounded,
-                                  size: 80,
-                                  color: Color(0xFFD6CDC7),
-                                ),
-                              ),
+                                );
+                              }),
                             ),
+                          ),
+                          Positioned(
+                            left: 0,
+                            top: 35,
+                            bottom: 120,
+                            width: 72,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onTap: () => setState(() {
+                                _activePhotoIndex = (_activePhotoIndex - 1)
+                                    .clamp(0, candidate.photos.length - 1);
+                              }),
+                            ),
+                          ),
+                          Positioned(
+                            right: 0,
+                            top: 35,
+                            bottom: 120,
+                            width: 72,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onTap: () => setState(() {
+                                _activePhotoIndex = (_activePhotoIndex + 1)
+                                    .clamp(0, candidate.photos.length - 1);
+                              }),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     Positioned.fill(
-                      child: GestureDetector(
-                        onTap: () => _openCandidateProfile(candidate),
+                      child: IgnorePointer(
                         child: DecoratedBox(
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
@@ -779,9 +959,23 @@ class _DiscoverScreenState extends State<DiscoverScreen>
               bottom: 104,
               child: _buildCompatibilityButton(candidate),
             ),
+            if (_lastActionCandidate != null)
+              Positioned(left: 12, bottom: 110, child: _buildUndoButton()),
             Positioned(right: 12, bottom: 28, child: _buildRadiantLikeButton()),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildPhotoPlaceholder() {
+    return Container(
+      color: const Color(0xFFF3EDE8),
+      alignment: Alignment.center,
+      child: const Icon(
+        Icons.person_rounded,
+        size: 80,
+        color: Color(0xFFD6CDC7),
       ),
     );
   }
@@ -903,6 +1097,32 @@ class _DiscoverScreenState extends State<DiscoverScreen>
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildUndoButton() {
+    return GestureDetector(
+      onTap: _handleUndo,
+      child: Container(
+        width: 50,
+        height: 50,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          shape: BoxShape.circle,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.18),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: const Icon(
+          Icons.undo_rounded,
+          color: Color(0xFFFF6A2A),
+          size: 27,
+        ),
       ),
     );
   }
@@ -1243,7 +1463,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                   arrowAlignment: Alignment.topCenter,
                   arrowIcon: Icons.touch_app_rounded,
                   stepNumber: '2 of 3',
-                  title: 'View Their Profile',
+                  title: 'Tap to View Profile',
                   desc:
                       'Tap anywhere on the card to open their full profile with high-res photos, bio, passions, and lifestyle.',
                   onNext: () => setState(() => _guidanceStep = 2),
@@ -1288,7 +1508,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                   stepNumber: '3 of 3',
                   title: 'Send a Like',
                   desc:
-                      'Tap the like button to show interest. When you both like each other, you match and can start chatting!',
+                      'Tap the heart button to send an instant like. When you both like each other, you match instantly and chat unlocks!',
                   nextButtonText: "Got it! Let's Go",
                   onNext: _dismissGuidance,
                   onSkip: _dismissGuidance,

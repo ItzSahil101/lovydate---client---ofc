@@ -1,5 +1,29 @@
 import '../../../../core/network/api_config.dart';
 
+class DiscoveryPhoto {
+  final String url;
+  final String previewUrl;
+  final String lqipUrl;
+
+  const DiscoveryPhoto({
+    required this.url,
+    this.previewUrl = '',
+    this.lqipUrl = '',
+  });
+
+  factory DiscoveryPhoto.fromJson(dynamic value) {
+    if (value is Map) {
+      return DiscoveryPhoto(
+        url: ApiConfig.resolveImageUrl(value['url']?.toString()),
+        previewUrl: ApiConfig.resolveImageUrl(value['previewUrl']?.toString()),
+        lqipUrl: ApiConfig.resolveImageUrl(value['lqipUrl']?.toString()),
+      );
+    }
+
+    return DiscoveryPhoto(url: ApiConfig.resolveImageUrl(value?.toString()));
+  }
+}
+
 class DiscoveryCandidate {
   final String id;
   final String displayName;
@@ -10,6 +34,7 @@ class DiscoveryCandidate {
   final String? relationshipGoal;
   final String bio;
   final List<String> photos;
+  final List<DiscoveryPhoto> photoAssets;
   final List<String> interests;
 
   const DiscoveryCandidate({
@@ -22,21 +47,17 @@ class DiscoveryCandidate {
     this.relationshipGoal,
     this.bio = '',
     required this.photos,
+    this.photoAssets = const [],
     required this.interests,
   });
 
   factory DiscoveryCandidate.fromJson(Map<String, dynamic> json) {
     final rawPhotos = json['photos'] as List<dynamic>? ?? [];
-    final photoUrls = rawPhotos
-        .map((p) {
-          if (p is Map<String, dynamic>) {
-            return ApiConfig.resolveImageUrl(p['url']?.toString());
-          }
-          return ApiConfig.resolveImageUrl(p.toString());
-        })
-        .where((s) => s.isNotEmpty)
+    final photoAssets = rawPhotos
+        .map(DiscoveryPhoto.fromJson)
+        .where((photo) => photo.url.isNotEmpty)
         .toList();
-
+    final photoUrls = photoAssets.map((photo) => photo.url).toList();
     final rawInterests = json['interests'] as List<dynamic>? ?? [];
     final interestNames = rawInterests
         .map((i) {
@@ -62,6 +83,7 @@ class DiscoveryCandidate {
       relationshipGoal: json['relationshipGoal']?.toString(),
       bio: json['bio']?.toString() ?? '',
       photos: photoUrls,
+      photoAssets: photoAssets,
       interests: interestNames,
     );
   }
