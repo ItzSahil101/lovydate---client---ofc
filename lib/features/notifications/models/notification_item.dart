@@ -50,8 +50,12 @@ class NotificationItem {
       id: json['id']?.toString() ?? '',
       recipientId: json['recipientId']?.toString() ?? '',
       senderId: json['senderId']?.toString() ?? '',
-      senderName: json['senderName']?.toString() ?? 'Someone',
-      senderAvatar: ApiConfig.resolveImageUrl(json['senderAvatar']?.toString()),
+      senderName: json['type']?.toString() == 'world_message'
+          ? 'Lovy World'
+          : (json['senderName']?.toString() ?? 'Someone'),
+      senderAvatar: json['type']?.toString() == 'world_message'
+          ? ''
+          : ApiConfig.resolveImageUrl(json['senderAvatar']?.toString()),
       type: json['type']?.toString() ?? 'mention',
       entityId: json['entityId']?.toString(),
       message: json['message']?.toString() ?? '',

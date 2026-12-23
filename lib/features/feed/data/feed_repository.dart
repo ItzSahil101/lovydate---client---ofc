@@ -115,9 +115,9 @@ class FeedRepository {
         }
 
         final posts = _sortNewestFirst(
-          items
-              .map((item) => FeedPost.fromJson(item as Map<String, dynamic>))
-              .toList(),
+          items.map((item) {
+            return FeedPost.fromJson(item as Map<String, dynamic>);
+          }).toList(),
         );
 
         _cachedFeed = posts;
@@ -164,9 +164,9 @@ class FeedRepository {
         }
 
         final posts = _sortNewestFirst(
-          items
-              .map((item) => FeedPost.fromJson(item as Map<String, dynamic>))
-              .toList(),
+          items.map((item) {
+            return FeedPost.fromJson(item as Map<String, dynamic>);
+          }).toList(),
         );
 
         _cachedFeed = posts;
@@ -291,6 +291,70 @@ class FeedRepository {
 
         addCachedPost(post);
         return post;
+      }
+
+      lastErrorMessage = response.errorMessage;
+    } catch (error) {
+      lastErrorMessage = error.toString();
+    }
+
+    return null;
+  }
+
+  Future<FeedPost?> createPoll({
+    required String question,
+    required List<String> options,
+  }) async {
+    lastErrorMessage = null;
+
+    try {
+      final response = await _apiClient.post(
+        '/feed/polls',
+        body: {'question': question, 'options': options},
+      );
+
+      if (response.isSuccess && response.data is Map) {
+        final post = FeedPost.fromJson(
+          Map<String, dynamic>.from(response.data as Map),
+        );
+        addCachedPost(post);
+        return post;
+      }
+
+      lastErrorMessage = response.errorMessage;
+    } catch (error) {
+      lastErrorMessage = error.toString();
+    }
+
+    return null;
+  }
+
+  Future<FeedPoll?> voteOnPoll(String postId, String optionId) async {
+    lastErrorMessage = null;
+
+    try {
+      final response = await _apiClient.post(
+        '/feed/$postId/vote',
+        body: {'optionId': optionId},
+      );
+
+      if (response.isSuccess && response.data is Map) {
+        final data = Map<String, dynamic>.from(response.data as Map);
+        final rawPoll = data['poll'];
+
+        final poll = FeedPoll.fromJson(
+          rawPoll is Map ? Map<String, dynamic>.from(rawPoll) : data,
+        );
+
+        final cachedPost = _cachedFeed
+            ?.where((post) => post.id == postId)
+            .firstOrNull;
+
+        if (cachedPost != null) {
+          updateCachedPost(cachedPost.copyWith(poll: poll));
+        }
+
+        return poll;
       }
 
       lastErrorMessage = response.errorMessage;

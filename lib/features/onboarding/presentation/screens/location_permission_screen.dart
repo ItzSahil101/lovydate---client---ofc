@@ -1,6 +1,5 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import '../../../../core/network/api_client.dart';
 import '../../../../core/services/location_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -174,7 +173,7 @@ class _LocationPermissionScreenState extends State<LocationPermissionScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // ── Handle bar ──────────────────────────────────
+                        // â”€â”€ Handle bar â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                         Center(
                           child: Container(
                             width: 36,
@@ -196,7 +195,7 @@ class _LocationPermissionScreenState extends State<LocationPermissionScreen> {
                         ),
                         const SizedBox(height: AppSpacing.md),
 
-                        // ── Manual entry row ────────────────────────────
+                        // â”€â”€ Manual entry row â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                         Row(
                           children: [
                             Expanded(
@@ -246,7 +245,7 @@ class _LocationPermissionScreenState extends State<LocationPermissionScreen> {
                         ),
                         const SizedBox(height: AppSpacing.md),
 
-                        // ── Search filter ───────────────────────────────
+                        // â”€â”€ Search filter â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                         TextField(
                           controller: searchController,
                           onChanged: (val) {
@@ -278,7 +277,7 @@ class _LocationPermissionScreenState extends State<LocationPermissionScreen> {
                         ),
                         const SizedBox(height: AppSpacing.sm),
 
-                        // ── Section label ───────────────────────────────
+                        // â”€â”€ Section label â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                         Text(
                           'CITIES OF NEPAL',
                           style: GoogleFonts.plusJakartaSans(
@@ -290,7 +289,7 @@ class _LocationPermissionScreenState extends State<LocationPermissionScreen> {
                         ),
                         const SizedBox(height: 4),
 
-                        // ── Scrollable city list ────────────────────────
+                        // â”€â”€ Scrollable city list â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                         Expanded(
                           child: _filteredCities.isEmpty
                               ? Center(
@@ -344,17 +343,21 @@ class _LocationPermissionScreenState extends State<LocationPermissionScreen> {
   }
 
   Future<void> _saveCity(String city) async {
-    await ApiClient().post(
-      '/onboarding/location',
-      body: {
-        'latitude': 27.7172,
-        'longitude': 85.3240,
-        'city': city,
-      },
-    );
-    if (mounted) _proceedToDiscover();
-  }
+    final result = await LocationService.resolveAndSaveCity(city);
 
+    if (!mounted) return;
+
+    if (result == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not find that city. Please try again.'),
+        ),
+      );
+      return;
+    }
+
+    _proceedToDiscover();
+  }
   void _proceedToDiscover() {
     Navigator.of(context)
         .pushNamedAndRemoveUntil(AuthRoutes.discover, (route) => false);

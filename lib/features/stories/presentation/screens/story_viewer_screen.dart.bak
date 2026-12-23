@@ -1,0 +1,497 @@
+﻿import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:video_player/video_player.dart';
+
+import '../../../../core/network/api_client.dart';
+import '../../data/stories_repository.dart';
+import '../../models/story.dart';
+import '../../models/story_reply.dart';
+
+class StoryViewerScreen extends StatefulWidget {
+  final List<StoryUser> storyUsers;
+  final int initialUserIndex;
+  final String currentUserId;
+  final StoriesRepository? repository;
+
+  const StoryViewerScreen({
+    super.key,
+    required this.storyUsers,
+    required this.initialUserIndex,
+    required this.currentUserId,
+    this.repository,
+  });
+
+  @override
+  State<StoryViewerScreen> createState() => _StoryViewerScreenState();
+}
+
+class _StoryViewerScreenState extends State<StoryViewerScreen>
+    with SingleTickerProviderStateMixin {
+  late final StoriesRepository _repo;
+  late final AnimationController _progress;
+  late int _userIndex;
+  int _storyIndex = 0;
+  Uint8List? _imageBytes;
+  VideoPlayerController? _video;
+  bool _loading = true;
+  bool _isPaused = false;
+
+  StoryUser get _user => widget.storyUsers[_userIndex];
+  Story get _story => _user.stories[_storyIndex];
+  bool get _isOwnStory => _story.userId == widget.currentUserId;
+
+  @override
+  void initState() {
+    super.initState();
+    _repo = widget.repository ?? StoriesRepository();
+    _userIndex = widget.initialUserIndex.clamp(
+      0,
+      widget.storyUsers.length - 1,
+    );
+    _progress = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 5),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          _nextStory();
+        }
+      });
+    _loadStory();
+  }
+
+  Future<void> _loadStory() async {
+    if (!mounted) return;
+
+    _progress.stop();
+    _progress.reset();
+    await _video?.dispose();
+    _video = null;
+
+    setState(() {
+      _loading = true;
+      _imageBytes = null;
+      _isPaused = false;
+    });
+
+    _repo.markViewed(_story.id);
+
+    if (_story.isVideo) {
+      final token = ApiClient().accessToken;
+      if (token == null || token.isEmpty) {
+        if (mounted) setState(() => _loading = false);
+        return;
+      }
+
+      final controller = VideoPlayerController.networkUrl(
+        Uri.parse(_story.mediaUrl),
+        httpHeaders: {'Authorization': 'Bearer $token'},
+      );
+      _video = controller;
+
+      try {
+        await controller.initialize();
+        if (!mounted || _video != controller) return;
+        controller.addListener(_onVideoUpdate);
+        await controller.play();
+        setState(() => _loading = false);
+      } catch (_) {
+        if (mounted) setState(() => _loading = false);
+      }
+    } else {
+      final bytes = await _repo.fetchStoryMedia(_story.id);
+      if (!mounted) return;
+      setState(() {
+        _imageBytes = bytes;
+        _loading = false;
+      });
+      if (bytes != null) _progress.forward();
+    }
+  }
+
+  void _onVideoUpdate() {
+    final controller = _video;
+    if (!mounted || controller == null || !controller.value.isInitialized) {
+      return;
+    }
+    if (controller.value.position >= controller.value.duration &&
+        controller.value.duration > Duration.zero) {
+      controller.removeListener(_onVideoUpdate);
+      _nextStory();
+    }
+    setState(() {});
+  }
+
+  void _nextStory() {
+    if (!mounted) return;
+    if (_storyIndex + 1 < _user.stories.length) {
+      setState(() => _storyIndex++);
+      _loadStory();
+    } else if (_userIndex + 1 < widget.storyUsers.length) {
+      setState(() {
+        _userIndex++;
+        _storyIndex = 0;
+      });
+      _loadStory();
+    } else {
+      Navigator.pop(context);
+    }
+  }
+
+  void _previousStory() {
+    if (_storyIndex > 0) {
+      setState(() => _storyIndex--);
+      _loadStory();
+    } else if (_userIndex > 0) {
+      setState(() {
+        _userIndex--;
+        _storyIndex = widget.storyUsers[_userIndex].stories.length - 1;
+      });
+      _loadStory();
+    }
+  }
+
+  void _changeUser(int direction) {
+    final nextIndex = _userIndex + direction;
+    if (nextIndex < 0 || nextIndex >= widget.storyUsers.length) return;
+
+    setState(() {
+      _userIndex = nextIndex;
+      _storyIndex = 0;
+    });
+    _loadStory();
+  }
+
+  void _togglePause() {
+    final controller = _video;
+    setState(() => _isPaused = !_isPaused);
+    if (controller != null && controller.value.isInitialized) {
+      _isPaused ? controller.pause() : controller.play();
+    } else {
+      _isPaused ? _progress.stop() : _progress.forward();
+    }
+  }
+
+  Future<void> _react(String reaction) async {
+    final ok = await _repo.addReaction(_story.id, reaction);
+    if (ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Reaction $reaction sent')),
+      );
+    }
+  }
+
+  Future<void> _showReplies() async {
+    final controller = TextEditingController();
+    List<StoryReply> replies = await _repo.fetchReplies(_story.id);
+    if (!mounted) {
+      controller.dispose();
+      return;
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) => Padding(
+          padding: EdgeInsets.only(
+            left: 16,
+            right: 16,
+            top: 18,
+            bottom: MediaQuery.of(context).viewInsets.bottom + 18,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Replies',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              SizedBox(
+                height: 220,
+                child: replies.isEmpty
+                    ? const Center(child: Text('No replies yet'))
+                    : ListView.builder(
+                        itemCount: replies.length,
+                        itemBuilder: (_, index) => ListTile(
+                          title: Text(replies[index].senderName),
+                          subtitle: Text(replies[index].message),
+                        ),
+                      ),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: controller,
+                      decoration: const InputDecoration(
+                        hintText: 'Write a reply...',
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.send),
+                    onPressed: () async {
+                      final message = controller.text.trim();
+                      if (message.isEmpty) return;
+                      final reply = await _repo.addReply(_story.id, message);
+                      if (reply != null) {
+                        controller.clear();
+                        setSheetState(() => replies = [...replies, reply]);
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    controller.dispose();
+  }
+
+  Future<void> _deleteStory() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete story?'),
+        content: const Text('This story will be removed.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+    final deleted = await _repo.deleteStory(_story.id);
+    if (!mounted) return;
+
+    if (deleted) {
+      if (_user.stories.length > 1) {
+        setState(() => _user.stories.removeAt(_storyIndex));
+        if (_storyIndex >= _user.stories.length) {
+          _storyIndex = _user.stories.length - 1;
+        }
+        _loadStory();
+      } else {
+        Navigator.pop(context);
+      }
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_repo.lastErrorMessage ?? 'Delete failed')),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _progress.dispose();
+    _video?.removeListener(_onVideoUpdate);
+    _video?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.storyUsers.isEmpty) {
+      return const Scaffold(body: Center(child: Text('No stories')));
+    }
+
+    final videoValue = _video?.value;
+    final videoProgress = videoValue != null &&
+            videoValue.isInitialized &&
+            videoValue.duration.inMilliseconds > 0
+        ? (videoValue.position.inMilliseconds /
+                videoValue.duration.inMilliseconds)
+            .clamp(0.0, 1.0)
+        : 0.0;
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: GestureDetector(
+          onTapUp: (details) {
+            final width = MediaQuery.of(context).size.width;
+            if (details.localPosition.dx < width * 0.35) {
+              _previousStory();
+            } else if (details.localPosition.dx > width * 0.65) {
+              _nextStory();
+            } else {
+              _togglePause();
+            }
+          },
+          onVerticalDragEnd: (details) {
+            if ((details.primaryVelocity ?? 0) > 400) {
+              Navigator.pop(context);
+            }
+          },
+          onHorizontalDragEnd: (details) {
+            final velocity = details.primaryVelocity ?? 0;
+            if (velocity < -250) {
+              _changeUser(1);
+            } else if (velocity > 250) {
+              _changeUser(-1);
+            }
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Center(
+                child: _loading
+                    ? const CircularProgressIndicator(color: Colors.white)
+                    : _story.isVideo
+                        ? (_video?.value.isInitialized == true
+                            ? AspectRatio(
+                                aspectRatio: _video!.value.aspectRatio,
+                                child: VideoPlayer(_video!),
+                              )
+                            : const Text(
+                                'Unable to load video',
+                                style: TextStyle(color: Colors.white),
+                              ))
+                        : (_imageBytes != null
+                            ? Image.memory(_imageBytes!, fit: BoxFit.contain)
+                            : const Text(
+                                'Unable to load image',
+                                style: TextStyle(color: Colors.white),
+                              )),
+              ),
+              Positioned(
+                top: 10,
+                left: 10,
+                right: 10,
+                child: Column(
+                  children: [
+                    Row(
+                      children: List.generate(_user.stories.length, (index) {
+                        final value = index < _storyIndex
+                            ? 1.0
+                            : index > _storyIndex
+                                ? 0.0
+                                : (_story.isVideo ? videoProgress : _progress.value);
+                        return Expanded(
+                          child: Container(
+                            height: 3,
+                            margin: const EdgeInsets.symmetric(horizontal: 2),
+                            child: LinearProgressIndicator(
+                              value: value,
+                              backgroundColor: Colors.white38,
+                              valueColor: const AlwaysStoppedAnimation(
+                                Colors.white,
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        const CircleAvatar(
+                          radius: 18,
+                          child: Icon(Icons.person),
+                        ),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Text(
+                            _user.displayName,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        if (_isOwnStory)
+                          IconButton(
+                            onPressed: _deleteStory,
+                            icon: const Icon(Icons.delete_outline,
+                                color: Colors.white),
+                          ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(context),
+                          icon: const Icon(Icons.close, color: Colors.white),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              if (_story.caption.isNotEmpty)
+                Positioned(
+                  left: 18,
+                  right: 18,
+                  bottom: 90,
+                  child: Text(
+                    _story.caption,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      shadows: [Shadow(blurRadius: 5, color: Colors.black)],
+                    ),
+                  ),
+                ),
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: 16,
+                child: Row(
+                  children: [
+                    if (!_isOwnStory)
+                      Expanded(
+                        child: TextButton(
+                          onPressed: _showReplies,
+                          style: TextButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            side: const BorderSide(color: Colors.white70),
+                            shape: const StadiumBorder(),
+                          ),
+                          child: const Text('Reply to story'),
+                        ),
+                      ),
+                    IconButton(
+                      tooltip: 'Like',
+                      onPressed: () => _react('like'),
+                      icon: const Icon(Icons.thumb_up_alt_outlined,
+                          color: Colors.white, size: 23),
+                    ),
+                    IconButton(
+                      tooltip: 'Love',
+                      onPressed: () => _react('love'),
+                      icon: const Icon(Icons.favorite_border_rounded,
+                          color: Color(0xFFFF6B81), size: 25),
+                    ),
+                    IconButton(
+                      tooltip: 'Laugh',
+                      onPressed: () => _react('laugh'),
+                      icon: const Icon(Icons.sentiment_satisfied_alt_rounded,
+                          color: Colors.white, size: 25),
+                    ),
+                    IconButton(
+                      tooltip: 'Wow',
+                      onPressed: () => _react('wow'),
+                      icon: const Icon(Icons.sentiment_very_satisfied_rounded,
+                          color: Colors.white, size: 25),
+                    ),
+                  ],
+                ),
+              ),
+              if (_isPaused)
+                const Center(
+                  child: Icon(Icons.play_arrow, color: Colors.white, size: 60),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+

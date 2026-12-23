@@ -273,7 +273,9 @@ class NotificationService {
         _fcmToken = token;
         await syncDeviceToken(token);
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[FCM] Login token sync failed: $e');
+    }
   }
 
   void setOnNotificationClick(Function(Map<String, dynamic> payload) handler) {
@@ -298,7 +300,9 @@ class NotificationService {
         body: {'deviceToken': token, 'platform': platform},
       );
       debugPrint('FCM token synced to server');
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[FCM] Device token registration failed: $e');
+    }
   }
 
   Future<void> showLocalNotification({

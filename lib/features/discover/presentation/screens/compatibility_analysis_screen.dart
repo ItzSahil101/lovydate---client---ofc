@@ -100,7 +100,6 @@ class _CompatibilityAnalysisScreenState
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'Could not load the compatibility analysis.';
       });
     }
   }
@@ -725,7 +724,7 @@ class _CompatibilityAnalysisScreenState
                           border: Border.all(color: const Color(0xFFFFD8C4)),
                         ),
                         child: Text(
-                          'âœ¦  COMPATIBILITY ANALYSIS  âœ¦',
+                          'COMPATIBILITY ANALYSIS',
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 9,
                             letterSpacing: 1.1,

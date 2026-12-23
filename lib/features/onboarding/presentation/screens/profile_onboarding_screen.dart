@@ -135,6 +135,18 @@ class _ProfileOnboardingScreenState extends State<ProfileOnboardingScreen> {
       return;
     }
 
+    await _advanceAfterCurrentStep();
+  }
+
+  Future<void> _skipCurrentStep() async {
+    if (_currentStepIndex < 3 || _isSubmitting) return;
+
+    setState(() => _isSubmitting = true);
+
+    await _advanceAfterCurrentStep();
+  }
+
+  Future<void> _advanceAfterCurrentStep() async {
     if (_currentStepIndex < 5) {
       await _pageController.nextPage(
         duration: const Duration(milliseconds: 320),
@@ -144,20 +156,21 @@ class _ProfileOnboardingScreenState extends State<ProfileOnboardingScreen> {
       if (mounted) {
         setState(() => _isSubmitting = false);
       }
+      return;
+    }
+
+    final preferencesCompleted = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => const CompatibilityQuestionnaireScreen(),
+      ),
+    );
+
+    if (!mounted) return;
+
+    if (preferencesCompleted == true) {
+      await _finishOnboarding(alreadySubmitting: true);
     } else {
-      final preferencesCompleted = await Navigator.of(context).push<bool>(
-        MaterialPageRoute(
-          builder: (_) => const CompatibilityQuestionnaireScreen(),
-        ),
-      );
-
-      if (!mounted) return;
-
-      if (preferencesCompleted == true) {
-        await _finishOnboarding(alreadySubmitting: true);
-      } else {
-        setState(() => _isSubmitting = false);
-      }
+      setState(() => _isSubmitting = false);
     }
   }
 
@@ -263,6 +276,7 @@ class _ProfileOnboardingScreenState extends State<ProfileOnboardingScreen> {
   Widget _buildBottomBar() {
     final bool isValid = _isCurrentStepValid;
     final bool isLastStep = _currentStepIndex == 5;
+    final bool canSkip = _currentStepIndex >= 3;
 
     return Container(
       padding: const EdgeInsets.symmetric(
@@ -272,10 +286,29 @@ class _ProfileOnboardingScreenState extends State<ProfileOnboardingScreen> {
       decoration: const BoxDecoration(color: AppColors.lovyBackground),
       child: SafeArea(
         top: false,
-        child: LovyPrimaryButton(
-          text: isLastStep ? 'Start Discovering' : 'Continue',
-          isLoading: _isSubmitting,
-          onPressed: isValid && !_isSubmitting ? _nextStep : null,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (canSkip) ...[
+              TextButton(
+                onPressed: _isSubmitting ? null : _skipCurrentStep,
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.lovyOrange,
+                  minimumSize: const Size(double.infinity, 44),
+                ),
+                child: const Text(
+                  'Skip for now',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
+            LovyPrimaryButton(
+              text: isLastStep ? 'Start Discovering' : 'Continue',
+              isLoading: _isSubmitting,
+              onPressed: isValid && !_isSubmitting ? _nextStep : null,
+            ),
+          ],
         ),
       ),
     );

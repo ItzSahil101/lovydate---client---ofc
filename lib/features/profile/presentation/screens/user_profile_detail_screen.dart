@@ -1,17 +1,20 @@
 import 'package:flutter/material.dart';
+import '../../../../core/navigation/app_route_names.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_config.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/widgets/image_viewer_screen.dart';
 import '../../../chat/models/chat_conversation.dart';
-import '../../../chat/presentation/screens/chat_conversation_screen.dart';
 import '../../models/user_profile.dart';
 import '../../data/profile_repository.dart';
 import '../../../compatibility/data/compatibility_repository.dart';
 import '../../../discover/models/discovery_candidate.dart';
 import '../../../discover/presentation/screens/compatibility_analysis_screen.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import '../../../stories/data/stories_repository.dart';
+import '../../../stories/models/story.dart';
+import '../../../stories/presentation/widgets/animated_story_ring.dart';
 
 class UserProfileDetailScreen extends StatefulWidget {
   final UserProfile profile;
@@ -40,13 +43,51 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
   String? _conversationId;
   bool _isActionLoading = false;
   bool _isCompatibilityLoading = false;
+  final StoriesRepository _storiesRepo = StoriesRepository();
+  List<StoryUser> _storyUsers = [];
   final CompatibilityRepository _compatibilityRepository =
       CompatibilityRepository();
+
+  StoryUser? get _profileStoryUser {
+    for (final user in _storyUsers) {
+      if (user.userId == widget.profile.userId) return user;
+    }
+    return null;
+  }
+
+  Future<void> _loadProfileStories() async {
+    try {
+      final users = await _storiesRepo.fetchStories();
+      if (!mounted) return;
+      setState(() => _storyUsers = users);
+    } catch (_) {}
+  }
+
+  Future<void> _openProfileStories() async {
+    final users = _storyUsers;
+    final index = users.indexWhere(
+      (user) => user.userId == widget.profile.userId,
+    );
+    if (index < 0) return;
+
+    await Navigator.of(context).pushNamed<void>(
+      AppRouteNames.storyViewer,
+      arguments: <String, dynamic>{
+        'storyUsers': [users[index]],
+        'initialUserIndex': 0,
+        'currentUserId': ApiClient().currentUserId ?? '',
+        'repository': _storiesRepo,
+      },
+    );
+
+    if (mounted) await _loadProfileStories();
+  }
 
   @override
   void initState() {
     super.initState();
     _fetchLikeAndMatchStatus();
+    _loadProfileStories();
   }
 
   Future<void> _fetchLikeAndMatchStatus() async {
@@ -190,7 +231,7 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'To protect everyone\'s comfort and privacy, you can chat with ${widget.profile.displayName} once you both like each other! 💗',
+                    'To protect everyone\'s comfort and privacy, you can chat with ${widget.profile.displayName} once you both like each other!',
                     textAlign: TextAlign.center,
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 14,
@@ -262,11 +303,9 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
       unreadCount: 0,
     );
 
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ChatConversationScreen(conversation: conversation),
-      ),
-    );
+    Navigator.of(
+      context,
+    ).pushNamed<void>(AppRouteNames.chatConversation, arguments: conversation);
   }
 
   Future<void> _handleToggleLike() async {
@@ -358,7 +397,7 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
             ),
             const SizedBox(height: 12),
             Text(
-              "It's a Match! 💞",
+              "It's a Match!",
               style: GoogleFonts.fredoka(
                 fontSize: 26,
                 fontWeight: FontWeight.w700,
@@ -490,21 +529,28 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
     );
   }
 
-  void _handlePassUser() {
-    try {
-      ApiClient().post(
-        '/likes/pass',
-        body: {'candidateId': widget.profile.userId},
-      );
-    } catch (_) {}
-    if (mounted) {
-      Navigator.of(
-        context,
-      ).pop({'action': 'dislike', 'userId': widget.profile.userId});
+  Future<void> _handlePassUser() async {
+    final response = await ApiClient().post(
+      '/likes/pass',
+      body: {'targetUserId': widget.profile.userId},
+    );
+
+    if (!mounted) return;
+
+    if (!response.isSuccess) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Passed on ${widget.profile.displayName}')),
+        SnackBar(
+          content: Text(
+            response.errorMessage ?? 'Could not pass on this profile.',
+          ),
+        ),
       );
+      return;
     }
+
+    Navigator.of(
+      context,
+    ).pop({'action': 'dislike', 'userId': widget.profile.userId});
   }
 
   void _showReportDialog() {
@@ -582,24 +628,29 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
           ),
           TextButton(
             onPressed: () async {
+              final response = await ApiClient().post(
+                '/blocks',
+                body: {'targetUserId': widget.profile.userId},
+              );
+
+              if (!mounted || !dlgCtx.mounted) return;
+
               Navigator.of(dlgCtx).pop();
-              try {
-                await ApiClient().post(
-                  '/blocks',
-                  body: {'targetUserId': widget.profile.userId},
-                );
-              } catch (_) {}
-              if (mounted) {
-                // Pop back with a structured result so the caller instantly updates its UI
-                Navigator.of(
-                  context,
-                ).pop({'action': 'block', 'userId': widget.profile.userId});
+
+              if (!response.isSuccess) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text('Blocked ${widget.profile.displayName}'),
+                    content: Text(
+                      response.errorMessage ?? 'Could not block this user.',
+                    ),
                   ),
                 );
+                return;
               }
+
+              Navigator.of(
+                context,
+              ).pop({'action': 'block', 'userId': widget.profile.userId});
             },
             child: const Text(
               'Block',
@@ -784,16 +835,90 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
                       children: [
                         Row(
                           children: [
+                            GestureDetector(
+                              onTap: _profileStoryUser != null
+                                  ? _openProfileStories
+                                  : null,
+                              child: _profileStoryUser != null
+                                  ? AnimatedStoryRing(
+                                      size: 64,
+                                      padding: 3.5,
+                                      child: ClipOval(
+                                        child: CachedNetworkImage(
+                                          imageUrl: ApiConfig.resolveImageUrl(
+                                            profile.avatarUrl,
+                                          ),
+                                          fit: BoxFit.cover,
+                                          errorWidget: (_, _, _) =>
+                                              const ColoredBox(
+                                                color: Color(0xFFFFE7DD),
+                                                child: Icon(
+                                                  Icons.person_rounded,
+                                                ),
+                                              ),
+                                        ),
+                                      ),
+                                    )
+                                  : Container(
+                                      width: 64,
+                                      height: 64,
+                                      decoration: const BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: Color(0xFFFFE7DD),
+                                      ),
+                                      child: ClipOval(
+                                        child: CachedNetworkImage(
+                                          imageUrl: ApiConfig.resolveImageUrl(
+                                            profile.avatarUrl,
+                                          ),
+                                          fit: BoxFit.cover,
+                                          errorWidget: (_, _, _) =>
+                                              const ColoredBox(
+                                                color: Color(0xFFFFE7DD),
+                                                child: Icon(
+                                                  Icons.person_rounded,
+                                                ),
+                                              ),
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                            const SizedBox(width: 12),
                             Expanded(
-                              child: Text(
-                                profile.age > 0
-                                    ? '${profile.displayName}, ${profile.age}'
-                                    : profile.displayName,
-                                style: GoogleFonts.fredoka(
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.lovyText,
-                                ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    profile.displayName,
+                                    style: GoogleFonts.fredoka(
+                                      fontSize: 26,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.lovyText,
+                                    ),
+                                  ),
+                                  if (profile.age > 0) ...[
+                                    const SizedBox(height: 3),
+                                    Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.cake_outlined,
+                                          color: Color(0xFFFF6A2A),
+                                          size: 15,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          "${profile.age} years old",
+                                          style: GoogleFonts.plusJakartaSans(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: const Color(0xFF6B6B6B),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
                             const Icon(
@@ -826,7 +951,7 @@ class _UserProfileDetailScreenState extends State<UserProfileDetailScreen> {
                             ),
                             if (profile.distanceKm != null) ...[
                               const Text(
-                                ' • ',
+                                '  ',
                                 style: TextStyle(color: Colors.grey),
                               ),
                               Text(

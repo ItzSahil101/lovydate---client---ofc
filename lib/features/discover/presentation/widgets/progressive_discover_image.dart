@@ -1,5 +1,5 @@
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
-
 import '../../models/discovery_candidate.dart';
 
 class ProgressiveDiscoverImage extends StatefulWidget {
@@ -22,16 +22,16 @@ class ProgressiveDiscoverImage extends StatefulWidget {
 }
 
 class _ProgressiveDiscoverImageState extends State<ProgressiveDiscoverImage> {
-  late List<String> _urls;
-  int _activeIndex = 0;
-  int? _loadedIndex;
-  final Set<int> _handledFrames = {};
-  final Set<int> _handledErrors = {};
+  List<String> _urls = [];
+  int? _visibleIndex;
+  int _generation = 0;
+
+  double _blurFor(int index) => index == 0 ? 14 : (index == 1 ? 5 : 0);
 
   @override
   void initState() {
     super.initState();
-    _buildUrls();
+    _resetSequence();
   }
 
   @override
@@ -40,74 +40,90 @@ class _ProgressiveDiscoverImageState extends State<ProgressiveDiscoverImage> {
     if (oldWidget.photo.url != widget.photo.url ||
         oldWidget.photo.previewUrl != widget.photo.previewUrl ||
         oldWidget.photo.lqipUrl != widget.photo.lqipUrl) {
-      _activeIndex = 0;
-      _loadedIndex = null;
-      _handledFrames.clear();
-      _handledErrors.clear();
-      _buildUrls();
+      _resetSequence();
     }
   }
 
-  void _buildUrls() {
+  void _resetSequence() {
+    _generation++;
+    _visibleIndex = null;
     _urls = [
       widget.photo.lqipUrl,
       widget.photo.previewUrl,
       widget.photo.url,
     ].where((url) => url.isNotEmpty).toSet().toList();
-  }
 
-  void _onFrame(int index) {
-    if (!_handledFrames.add(index)) return;
+    final generation = _generation;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || index != _activeIndex) return;
-      setState(() {
-        _loadedIndex = index;
-        _activeIndex = index + 1;
-      });
+      if (mounted && generation == _generation) {
+        _loadStage(0, generation);
+      }
     });
   }
 
-  void _onError(int index) {
-    if (!_handledErrors.add(index)) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || index != _activeIndex) return;
-      setState(() => _activeIndex = index + 1);
-    });
+  void _loadStage(int index, int generation) {
+    if (!mounted || generation != _generation || index >= _urls.length) {
+      return;
+    }
+
+    final provider = ResizeImage.resizeIfNeeded(
+      widget.cacheWidth,
+      null,
+      NetworkImage(_urls[index]),
+    );
+    final stream = provider.resolve(createLocalImageConfiguration(context));
+    late final ImageStreamListener listener;
+
+    listener = ImageStreamListener(
+      (imageInfo, synchronousCall) {
+        stream.removeListener(listener);
+        if (!mounted || generation != _generation) return;
+        setState(() => _visibleIndex = index);
+        _loadStage(index + 1, generation);
+      },
+      onError: (error, stackTrace) {
+        stream.removeListener(listener);
+        if (mounted && generation == _generation) {
+          _loadStage(index + 1, generation);
+        }
+      },
+    );
+    stream.addListener(listener);
+  }
+
+  Widget _imageAt(int index) {
+    return ImageFiltered(
+      imageFilter: ImageFilter.blur(
+        sigmaX: _blurFor(index),
+        sigmaY: _blurFor(index),
+      ),
+      child: Image(
+        key: ValueKey(_urls[index]),
+        image: ResizeImage.resizeIfNeeded(
+          widget.cacheWidth,
+          null,
+          NetworkImage(_urls[index]),
+        ),
+        fit: widget.fit,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => widget.placeholder,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final currentIndex = _activeIndex;
+    if (_urls.isEmpty) return widget.placeholder;
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        if (_loadedIndex != null)
-          Image.network(
-            _urls[_loadedIndex!],
-            fit: widget.fit,
-            cacheWidth: widget.cacheWidth,
-          ),
-        if (currentIndex < _urls.length)
-          Image.network(
-            _urls[currentIndex],
-            fit: widget.fit,
-            cacheWidth: widget.cacheWidth,
-            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-              if (frame != null || wasSynchronouslyLoaded) {
-                _onFrame(currentIndex);
-              }
-              return frame != null || wasSynchronouslyLoaded
-                  ? child
-                  : const SizedBox.expand();
-            },
-            errorBuilder: (context, error, stackTrace) {
-              _onError(currentIndex);
-              return const SizedBox.expand();
-            },
-          ),
-        if (_loadedIndex == null) widget.placeholder,
-      ],
+    final index = _visibleIndex;
+
+    // Show the first blurred image immediately; never show a grey skeleton.
+    if (index == null) return _imageAt(0);
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 250),
+      switchInCurve: Curves.easeOutCubic,
+      child: _imageAt(index),
     );
   }
 }

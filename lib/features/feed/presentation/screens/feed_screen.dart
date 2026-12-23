@@ -1,10 +1,20 @@
+import 'dart:async';
+import 'package:audioplayers/audioplayers.dart';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import '../../../stories/data/stories_repository.dart';
+import '../../../stories/models/story.dart';
+import '../../../stories/models/music_track.dart';
+import '../../../stories/presentation/screens/story_viewer_screen.dart';
+import '../../../stories/presentation/widgets/animated_story_ring.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:video_player/video_player.dart';
+import 'package:video_thumbnail/video_thumbnail.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_config.dart';
 import '../../../../core/services/location_service.dart';
@@ -16,13 +26,180 @@ import '../../../auth/auth_routes.dart';
 import '../../../notifications/data/notification_repository.dart';
 import '../../../notifications/presentation/screens/notifications_screen.dart';
 import '../../../profile/data/profile_repository.dart';
-import '../../../profile/models/user_profile.dart';
-import '../../../profile/presentation/screens/user_profile_detail_screen.dart';
+import 'package:lovydate/features/profile/presentation/screens/user_profile_detail_screen.dart';
 import '../../data/feed_repository.dart';
 import '../../models/feed_post.dart';
 import '../../models/post_comment.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
+
+class _StoryThumbnailPlaceholder extends StatelessWidget {
+  const _StoryThumbnailPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return const DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF633B79), Color(0xFFE1306C), Color(0xFFFF8A50)],
+        ),
+      ),
+    );
+  }
+}
+
+class _StoryThumbnail extends StatefulWidget {
+  final String imageUrl;
+  final String? lqipUrl;
+  final String? previewUrl;
+  final bool isVideo;
+  final Future<Uint8List?>? videoThumbnail;
+  final Map<String, String> headers;
+
+  const _StoryThumbnail({
+    required this.imageUrl,
+    this.lqipUrl,
+    this.previewUrl,
+    required this.isVideo,
+    required this.videoThumbnail,
+    required this.headers,
+  });
+
+  @override
+  State<_StoryThumbnail> createState() => _StoryThumbnailState();
+}
+
+class _StoryThumbnailState extends State<_StoryThumbnail> {
+  int _visibleIndex = -1;
+  int? _activeIndex = 0;
+  final Set<int> _reportedLoads = {};
+  final Set<int> _reportedErrors = {};
+
+  List<String> get _imageUrls {
+    final urls = <String>[
+      if (widget.lqipUrl?.trim().isNotEmpty == true) widget.lqipUrl!.trim(),
+      if (widget.previewUrl?.trim().isNotEmpty == true)
+        widget.previewUrl!.trim(),
+      if (widget.imageUrl.trim().isNotEmpty) widget.imageUrl.trim(),
+    ];
+
+    return urls.toSet().toList();
+  }
+
+  @override
+  void didUpdateWidget(covariant _StoryThumbnail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (oldWidget.imageUrl != widget.imageUrl ||
+        oldWidget.lqipUrl != widget.lqipUrl ||
+        oldWidget.previewUrl != widget.previewUrl ||
+        oldWidget.isVideo != widget.isVideo) {
+      _visibleIndex = -1;
+      _activeIndex = 0;
+      _reportedLoads.clear();
+      _reportedErrors.clear();
+    }
+  }
+
+  void _onImageLoaded(int index) {
+    if (!mounted || _activeIndex != index) return;
+
+    setState(() {
+      _visibleIndex = index;
+      _activeIndex = index + 1 < _imageUrls.length ? index + 1 : null;
+    });
+  }
+
+  void _onImageError(int index) {
+    if (!mounted || _activeIndex != index) return;
+
+    setState(() {
+      _activeIndex = index + 1 < _imageUrls.length ? index + 1 : null;
+    });
+  }
+
+  Widget _fadeInImage(
+    BuildContext context,
+    Widget child,
+    int? frame,
+    bool wasSynchronouslyLoaded,
+  ) {
+    return AnimatedOpacity(
+      opacity: wasSynchronouslyLoaded || frame != null ? 1 : 0,
+      duration: const Duration(milliseconds: 250),
+      child: child,
+    );
+  }
+
+  Widget _networkImage(int index) {
+    final urls = _imageUrls;
+    final isLoading = _activeIndex == index;
+
+    return Image.network(
+      urls[index],
+      key: ValueKey('story-thumbnail-$index-${urls[index]}'),
+      headers: widget.headers,
+      fit: BoxFit.cover,
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+        if (isLoading &&
+            (wasSynchronouslyLoaded || frame != null) &&
+            _reportedLoads.add(index)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _onImageLoaded(index);
+          });
+        }
+
+        return _fadeInImage(context, child, frame, wasSynchronouslyLoaded);
+      },
+      errorBuilder: (context, error, stackTrace) {
+        if (isLoading && _reportedErrors.add(index)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _onImageError(index);
+          });
+        }
+
+        return const SizedBox.shrink();
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.isVideo) {
+      return FutureBuilder<Uint8List?>(
+        future: widget.videoThumbnail,
+        builder: (context, snapshot) {
+          if (snapshot.data == null) {
+            return const _StoryThumbnailPlaceholder();
+          }
+
+          return Image.memory(
+            snapshot.data!,
+            fit: BoxFit.cover,
+            frameBuilder: _fadeInImage,
+          );
+        },
+      );
+    }
+
+    final urls = _imageUrls;
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const _StoryThumbnailPlaceholder(),
+        if (_visibleIndex >= 0 && _visibleIndex < urls.length)
+          _networkImage(_visibleIndex),
+        if (_activeIndex != null &&
+            _activeIndex != _visibleIndex &&
+            _activeIndex! < urls.length)
+          _networkImage(_activeIndex!),
+      ],
+    );
+  }
+}
 
 class FeedScreen extends StatefulWidget {
   final FeedRepository? feedRepository;
@@ -48,8 +225,16 @@ class _FeedScreenState extends State<FeedScreen> {
   late final FeedRepository _feedRepo;
   late final NotificationRepository _notificationRepo;
   late final ProfileRepository _profileRepo;
+  late final StoriesRepository _storiesRepo;
+  List<StoryUser> _storyUsers = [];
+  final Map<String, Future<Uint8List?>> _storyThumbnailCache = {};
+  bool _isLoadingStories = false;
+  bool _showStories = false;
   final ImagePicker _picker = ImagePicker();
   List<FeedPost> _posts = [];
+  final Map<String, bool> _pendingLikeStates = {};
+  final Set<String> _persistedLikedPostIds = {};
+  final Set<String> _likeRequestsInFlight = {};
   bool _isLoading = true;
   bool _isLoadingMore = false;
   bool _hasMore = true;
@@ -58,8 +243,6 @@ class _FeedScreenState extends State<FeedScreen> {
   final ScrollController _feedScrollController = ScrollController();
   int _unreadNotificationCount = 0;
   String _currentUserId = '';
-  String _currentCity = '';
-  UserProfile? _currentUserProfile;
 
   @override
   void initState() {
@@ -68,8 +251,9 @@ class _FeedScreenState extends State<FeedScreen> {
     _notificationRepo =
         widget.notificationRepository ?? NotificationRepository();
     _profileRepo = widget.profileRepository ?? ProfileRepository();
+    _storiesRepo = StoriesRepository();
     if (FeedRepository.isCacheValid && FeedRepository.cachedFeed != null) {
-      _posts = List<FeedPost>.from(FeedRepository.cachedFeed!);
+      _posts = _applyPendingLikes(FeedRepository.cachedFeed!);
       _isLoading = false;
     }
     _feedScrollController.addListener(_onFeedScroll);
@@ -83,9 +267,49 @@ class _FeedScreenState extends State<FeedScreen> {
     super.dispose();
   }
 
+  Future<Uint8List?> _getStoryVideoThumbnail(Story story) {
+    return _storyThumbnailCache.putIfAbsent(story.id, () async {
+      try {
+        final token = ApiClient().accessToken;
+        return await VideoThumbnail.thumbnailData(
+          video: story.mediaUrl,
+          imageFormat: ImageFormat.JPEG,
+          maxWidth: 600,
+          quality: 75,
+          headers: {
+            if (token != null && token.isNotEmpty)
+              'Authorization': 'Bearer $token',
+          },
+        );
+      } catch (e) {
+        debugPrint('STORY THUMBNAIL ERROR: $e');
+        return null;
+      }
+    });
+  }
+
+  Future<void> _loadStories() async {
+    if (_isLoadingStories || !mounted) return;
+
+    _isLoadingStories = true;
+    try {
+      final stories = await _storiesRepo.fetchStories();
+      if (!mounted) return;
+
+      setState(() {
+        _storyUsers = stories;
+      });
+    } catch (e) {
+      debugPrint('STORIES LOAD ERROR: $e');
+    } finally {
+      _isLoadingStories = false;
+    }
+  }
+
   Future<void> _initData() async {
+    await _loadCurrentUser();
+    await _loadStories();
     _loadUnreadNotifications();
-    _loadCurrentUser();
     await _loadFeed();
   }
 
@@ -94,10 +318,9 @@ class _FeedScreenState extends State<FeedScreen> {
       final myProfile = await _profileRepo.getMyProfile();
       if (myProfile != null && mounted) {
         setState(() {
-          _currentUserProfile = myProfile;
           _currentUserId = myProfile.userId;
-          _currentCity = myProfile.city;
         });
+        await _loadPersistedLikedPosts();
       }
     } catch (_) {}
   }
@@ -111,6 +334,59 @@ class _FeedScreenState extends State<FeedScreen> {
     }
   }
 
+  String get _likedPostsStorageKey => 'feed_liked_post_ids_$_currentUserId';
+
+  Future<void> _loadPersistedLikedPosts() async {
+    if (_currentUserId.isEmpty) return;
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedIds = prefs.getStringList(_likedPostsStorageKey) ?? [];
+
+      if (!mounted) return;
+
+      setState(() {
+        _persistedLikedPostIds
+          ..clear()
+          ..addAll(savedIds);
+        _posts = _applyPendingLikes(_posts);
+      });
+    } catch (e) {
+      debugPrint('SAVED LIKES LOAD ERROR: $e');
+    }
+  }
+
+  Future<void> _savePersistedLikedPosts() async {
+    if (_currentUserId.isEmpty) return;
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        _likedPostsStorageKey,
+        _persistedLikedPostIds.toList(),
+      );
+    } catch (e) {
+      debugPrint('SAVED LIKES SAVE ERROR: $e');
+    }
+  }
+
+  List<FeedPost> _applyPendingLikes(List<FeedPost> posts) {
+    return posts.map((post) {
+      final desiredLike =
+          _pendingLikeStates[post.id] ??
+          (_persistedLikedPostIds.contains(post.id) ? true : null);
+      if (desiredLike == null || post.isLiked == desiredLike) {
+        return post;
+      }
+
+      final count = post.likesCount + (desiredLike ? 1 : -1);
+      return post.copyWith(
+        isLiked: desiredLike,
+        likesCount: count < 0 ? 0 : count,
+      );
+    }).toList();
+  }
+
   Future<void> _loadFeed({bool forceRefresh = false}) async {
     if (!mounted) return;
 
@@ -119,7 +395,7 @@ class _FeedScreenState extends State<FeedScreen> {
         FeedRepository.cachedFeed != null &&
         FeedRepository.cachedFeed!.isNotEmpty) {
       setState(() {
-        _posts = List<FeedPost>.from(FeedRepository.cachedFeed!);
+        _posts = _applyPendingLikes(FeedRepository.cachedFeed!);
         _currentPage = (_posts.length / 15).ceil();
         _hasMore = _posts.length >= 15;
         _isLoading = false;
@@ -144,7 +420,7 @@ class _FeedScreenState extends State<FeedScreen> {
       setState(() {
         // Preserve existing posts if a refresh returns no items.
         if (result.items.isNotEmpty || _posts.isEmpty) {
-          _posts = List<FeedPost>.from(result.items);
+          _posts = _applyPendingLikes(result.items);
         }
 
         _currentPage = (_posts.length / 15).ceil();
@@ -188,7 +464,7 @@ class _FeedScreenState extends State<FeedScreen> {
       setState(() {
         final existingIds = _posts.map((post) => post.id).toSet();
 
-        for (final post in result.items) {
+        for (final post in _applyPendingLikes(result.items)) {
           if (existingIds.add(post.id)) {
             _posts.add(post);
           }
@@ -210,19 +486,72 @@ class _FeedScreenState extends State<FeedScreen> {
     }
   }
 
-  void _handleToggleLike(int index) {
+  Future<void> _handleToggleLike(int index) async {
     if (index >= _posts.length) return;
+
     final post = _posts[index];
+    if (!_likeRequestsInFlight.add(post.id)) return;
+
     final bool willLike = !post.isLiked;
     final int newCount = willLike
         ? post.likesCount + 1
         : (post.likesCount > 0 ? post.likesCount - 1 : 0);
 
+    final optimisticPost = post.copyWith(
+      isLiked: willLike,
+      likesCount: newCount,
+    );
+
+    _pendingLikeStates[post.id] = willLike;
+
     setState(() {
-      _posts[index] = post.copyWith(isLiked: willLike, likesCount: newCount);
+      final currentIndex = _posts.indexWhere((p) => p.id == post.id);
+      if (currentIndex != -1) {
+        _posts[currentIndex] = optimisticPost;
+      }
     });
 
-    _feedRepo.toggleLike(post.id);
+    FeedRepository.updateCachedPost(optimisticPost);
+
+    final success = await _feedRepo.toggleLike(post.id);
+
+    if (success) {
+      if (willLike) {
+        _persistedLikedPostIds.add(post.id);
+      } else {
+        _persistedLikedPostIds.remove(post.id);
+      }
+      await _savePersistedLikedPosts();
+    }
+
+    if (!mounted) return;
+
+    _likeRequestsInFlight.remove(post.id);
+
+    if (success) {
+      _pendingLikeStates.remove(post.id);
+      return;
+    }
+
+    _pendingLikeStates.remove(post.id);
+
+    setState(() {
+      final currentIndex = _posts.indexWhere((p) => p.id == post.id);
+      if (currentIndex != -1) {
+        final current = _posts[currentIndex];
+        final rollbackCount = current.likesCount + (post.isLiked ? 1 : -1);
+
+        final restored = current.copyWith(
+          isLiked: post.isLiked,
+          likesCount: rollbackCount < 0 ? 0 : rollbackCount,
+        );
+
+        _posts[currentIndex] = restored;
+        FeedRepository.updateCachedPost(restored);
+      }
+    });
+
+    debugPrint('Feed like failed for post: ');
   }
 
   void _openNotificationsScreen() async {
@@ -1169,14 +1498,20 @@ class _FeedScreenState extends State<FeedScreen> {
 
   void _openCreatePostSheet() {
     final textController = TextEditingController();
-    final defaultLocation = _currentCity.isNotEmpty
-        ? _currentCity
-        : (_currentUserProfile?.city ?? '');
+    final pollQuestionController = TextEditingController();
+    final pollOptionControllers = <TextEditingController>[
+      TextEditingController(),
+      TextEditingController(),
+    ];
+    bool isPoll = false;
+    const defaultLocation = '';
     final locationController = TextEditingController(text: defaultLocation);
     List<String> uploadedPhotos = [];
     List<MentionUser> mentionSuggestions = [];
     bool isUploading = false;
-    bool isDetectingLocation = false;
+    bool isDetectingLocation = true;
+    bool locationLookupStarted = false;
+    bool hasDetectedLocation = false;
 
     showModalBottomSheet(
       context: context,
@@ -1184,6 +1519,25 @@ class _FeedScreenState extends State<FeedScreen> {
       backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
+          if (!locationLookupStarted) {
+            locationLookupStarted = true;
+            Future.microtask(() async {
+              try {
+                final city = await LocationService.getCurrentCity();
+                if (!ctx.mounted) return;
+                setSheetState(() {
+                  if (city != null && city.trim().isNotEmpty) {
+                    locationController.text = city.trim();
+                    hasDetectedLocation = true;
+                  }
+                  isDetectingLocation = false;
+                });
+              } catch (_) {
+                if (!ctx.mounted) return;
+                setSheetState(() => isDetectingLocation = false);
+              }
+            });
+          }
           void handleTextChange(String value) async {
             final lastWord = value.split(' ').last;
             if (lastWord.startsWith('@')) {
@@ -1254,235 +1608,374 @@ class _FeedScreenState extends State<FeedScreen> {
                           ),
                         ),
                         const SizedBox(height: AppSpacing.md),
-                        TextField(
-                          controller: textController,
-                          maxLines: 3,
-                          onChanged: handleTextChange,
-                          decoration: InputDecoration(
-                            hintText:
-                                'What’s on your mind? Tag friends with @Jane #Vibes',
-                            filled: true,
-                            fillColor: const Color(0xFFFBF6F2),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(
-                                color: Color(0xFFEADBCE),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: () =>
+                                    setSheetState(() => isPoll = false),
+                                style: OutlinedButton.styleFrom(
+                                  backgroundColor: !isPoll
+                                      ? const Color(0xFFFFF2EC)
+                                      : Colors.white,
+                                  side: BorderSide(
+                                    color: !isPoll
+                                        ? const Color(0xFFFF6A2A)
+                                        : const Color(0xFFEADBCE),
+                                  ),
+                                ),
+                                child: const Text('Post'),
                               ),
                             ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(
-                                color: Color(0xFFFF6A2A),
-                                width: 1.8,
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: () =>
+                                    setSheetState(() => isPoll = true),
+                                style: OutlinedButton.styleFrom(
+                                  backgroundColor: isPoll
+                                      ? const Color(0xFFFFF2EC)
+                                      : Colors.white,
+                                  side: BorderSide(
+                                    color: isPoll
+                                        ? const Color(0xFFFF6A2A)
+                                        : const Color(0xFFEADBCE),
+                                  ),
+                                ),
+                                child: const Text('Poll'),
                               ),
                             ),
-                          ),
+                          ],
                         ),
-                        if (mentionSuggestions.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          _buildMentionSuggestionsBar(
-                            mentionSuggestions,
-                            insertMention,
-                          ),
-                        ],
                         const SizedBox(height: AppSpacing.md),
-                        TextField(
-                          controller: locationController,
-                          decoration: InputDecoration(
-                            prefixIcon: const Icon(
-                              Icons.location_on_rounded,
+                        if (!isPoll) ...[
+                          TextField(
+                            controller: textController,
+                            maxLines: 3,
+                            onChanged: handleTextChange,
+                            decoration: InputDecoration(
+                              hintText:
+                                  'What'
+                                  's on your mind? Tag friends with @Jane #Vibes',
+                              filled: true,
+                              fillColor: const Color(0xFFFBF6F2),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(16),
+                                borderSide: const BorderSide(
+                                  color: Color(0xFFEADBCE),
+                                ),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(16),
+                                borderSide: const BorderSide(
+                                  color: Color(0xFFFF6A2A),
+                                  width: 1.8,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (mentionSuggestions.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            _buildMentionSuggestionsBar(
+                              mentionSuggestions,
+                              insertMention,
+                            ),
+                          ],
+                          const SizedBox(height: AppSpacing.md),
+                          if (isDetectingLocation) ...[
+                            const Row(
+                              children: [
+                                SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Color(0xFFFF6A2A),
+                                  ),
+                                ),
+                                SizedBox(width: 10),
+                                Text("Detecting your location..."),
+                              ],
+                            ),
+                          ] else if (hasDetectedLocation) ...[
+                            Row(
+                              children: [
+                                const Icon(
+                                  Icons.location_on_rounded,
+                                  color: Color(0xFFFF6A2A),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(child: Text(locationController.text)),
+                              ],
+                            ),
+                          ] else ...[
+                            TextField(
+                              controller: locationController,
+                              decoration: const InputDecoration(
+                                prefixIcon: Icon(Icons.location_on_rounded),
+                                hintText: 'Enter your location',
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: AppSpacing.md),
+                          if (uploadedPhotos.isNotEmpty) ...[
+                            SizedBox(
+                              height: 80,
+                              child: ListView.separated(
+                                scrollDirection: Axis.horizontal,
+                                itemCount: uploadedPhotos.length,
+                                separatorBuilder: (_, _) =>
+                                    const SizedBox(width: 8),
+                                itemBuilder: (ctx, idx) => Stack(
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: CachedNetworkImage(
+                                        imageUrl: ApiConfig.resolveImageUrl(
+                                          uploadedPhotos[idx],
+                                        ),
+                                        width: 80,
+                                        height: 80,
+                                        fit: BoxFit.cover,
+                                        memCacheWidth: 240,
+                                        fadeInDuration: const Duration(
+                                          milliseconds: 150,
+                                        ),
+                                        placeholder: (_, _) => Container(
+                                          width: 80,
+                                          height: 80,
+                                          color: const Color(0xFFF0DFD7),
+                                        ),
+                                        errorWidget: (_, _, _) => Container(
+                                          width: 80,
+                                          height: 80,
+                                          color: const Color(0xFFF0DFD7),
+                                          child: const Icon(
+                                            Icons.image_rounded,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Positioned(
+                                      top: 2,
+                                      right: 2,
+                                      child: GestureDetector(
+                                        onTap: () {
+                                          setSheetState(() {
+                                            uploadedPhotos.removeAt(idx);
+                                          });
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.all(2),
+                                          decoration: const BoxDecoration(
+                                            color: Colors.black54,
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Icon(
+                                            Icons.close_rounded,
+                                            color: Colors.white,
+                                            size: 14,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: AppSpacing.md),
+                          ],
+                          OutlinedButton.icon(
+                            onPressed:
+                                (isUploading || uploadedPhotos.length >= 6)
+                                ? null
+                                : () async {
+                                    final remaining = 6 - uploadedPhotos.length;
+                                    final pickedList = await _picker
+                                        .pickMultiImage(
+                                          limit: remaining,
+                                          imageQuality: 85,
+                                          maxWidth: 2048,
+                                          maxHeight: 2048,
+                                        );
+                                    if (pickedList.isNotEmpty) {
+                                      setSheetState(() => isUploading = true);
+                                      for (final picked in pickedList.take(
+                                        remaining,
+                                      )) {
+                                        final preparedImage =
+                                            await _prepareFeedImage(picked);
+
+                                        final res = await ApiClient()
+                                            .uploadPhoto(
+                                              preparedImage,
+                                              forFeed: true,
+                                            );
+                                        if (res.isSuccess && res.data != null) {
+                                          uploadedPhotos.add(res.data!);
+                                        } else {
+                                          if (ctx.mounted) {
+                                            ScaffoldMessenger.of(
+                                              ctx,
+                                            ).showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  res.errorMessage ??
+                                                      'Photo upload failed.',
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                          break;
+                                        }
+                                      }
+                                      setSheetState(() => isUploading = false);
+                                    }
+                                  },
+                            icon: const Icon(
+                              Icons.add_photo_alternate_outlined,
                               color: Color(0xFFFF6A2A),
                             ),
-                            suffixIcon: IconButton(
-                              icon: isDetectingLocation
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        valueColor:
-                                            AlwaysStoppedAnimation<Color>(
-                                              Color(0xFFFF6A2A),
-                                            ),
-                                      ),
-                                    )
-                                  : const Icon(
-                                      Icons.my_location_rounded,
-                                      color: Color(0xFFFF6A2A),
-                                      size: 20,
-                                    ),
-                              tooltip: 'Detect current location',
-                              onPressed: isDetectingLocation
-                                  ? null
-                                  : () async {
-                                      setSheetState(
-                                        () => isDetectingLocation = true,
-                                      );
-                                      final city =
-                                          await LocationService.getCurrentCity();
-                                      if (city != null && city.isNotEmpty) {
-                                        locationController.text = city;
-                                        _currentCity = city;
-                                      }
-                                      setSheetState(
-                                        () => isDetectingLocation = false,
-                                      );
-                                    },
-                            ),
-                            hintText: 'Add location (e.g. Kathmandu, NY)',
-                            filled: true,
-                            fillColor: const Color(0xFFFBF6F2),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(
-                                color: Color(0xFFEADBCE),
+                            label: Text(
+                              isUploading
+                                  ? 'Uploading...'
+                                  : 'Add Photos (${uploadedPhotos.length}/6)',
+                              style: const TextStyle(
+                                color: Color(0xFFFF6A2A),
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(
-                                color: Color(0xFFFF6A2A),
-                                width: 1.8,
+                            style: OutlinedButton.styleFrom(
+                              side: const BorderSide(color: Color(0xFFFF6A2A)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
                               ),
                             ),
                           ),
-                        ),
-                        const SizedBox(height: AppSpacing.md),
-                        if (uploadedPhotos.isNotEmpty) ...[
-                          SizedBox(
-                            height: 80,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: uploadedPhotos.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(width: 8),
-                              itemBuilder: (ctx, idx) => Stack(
-                                children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(12),
-                                    child: CachedNetworkImage(
-                                      imageUrl: ApiConfig.resolveImageUrl(
-                                        uploadedPhotos[idx],
-                                      ),
-                                      width: 80,
-                                      height: 80,
-                                      fit: BoxFit.cover,
-                                      memCacheWidth: 240,
-                                      fadeInDuration: const Duration(
-                                        milliseconds: 150,
-                                      ),
-                                      placeholder: (_, _) => Container(
-                                        width: 80,
-                                        height: 80,
-                                        color: const Color(0xFFF0DFD7),
-                                      ),
-                                      errorWidget: (_, _, _) => Container(
-                                        width: 80,
-                                        height: 80,
-                                        color: const Color(0xFFF0DFD7),
-                                        child: const Icon(Icons.image_rounded),
-                                      ),
-                                    ),
-                                  ),
-                                  Positioned(
-                                    top: 2,
-                                    right: 2,
-                                    child: GestureDetector(
-                                      onTap: () {
-                                        setSheetState(() {
-                                          uploadedPhotos.removeAt(idx);
-                                        });
-                                      },
-                                      child: Container(
-                                        padding: const EdgeInsets.all(2),
-                                        decoration: const BoxDecoration(
-                                          color: Colors.black54,
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: const Icon(
-                                          Icons.close_rounded,
-                                          color: Colors.white,
-                                          size: 14,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                        ],
+                        if (isPoll) ...[
+                          TextField(
+                            controller: pollQuestionController,
+                            maxLength: 180,
+                            maxLines: 2,
+                            decoration: InputDecoration(
+                              labelText: 'Poll question',
+                              hintText: 'Ask your community...',
+                              filled: true,
+                              fillColor: const Color(0xFFFBF6F2),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(16),
                               ),
                             ),
                           ),
                           const SizedBox(height: AppSpacing.md),
-                        ],
-                        OutlinedButton.icon(
-                          onPressed: (isUploading || uploadedPhotos.length >= 6)
-                              ? null
-                              : () async {
-                                  final remaining = 6 - uploadedPhotos.length;
-                                  final pickedList = await _picker
-                                      .pickMultiImage(
-                                        limit: remaining,
-                                        imageQuality: 85,
-                                        maxWidth: 2048,
-                                        maxHeight: 2048,
-                                      );
-                                  if (pickedList.isNotEmpty) {
-                                    setSheetState(() => isUploading = true);
-                                    for (final picked in pickedList.take(
-                                      remaining,
-                                    )) {
-                                      final preparedImage =
-                                          await _prepareFeedImage(picked);
-
-                                      final res = await ApiClient().uploadPhoto(
-                                        preparedImage,
-                                        forFeed: true,
-                                      );
-                                      if (res.isSuccess && res.data != null) {
-                                        uploadedPhotos.add(res.data!);
-                                      } else {
-                                        if (ctx.mounted) {
-                                          ScaffoldMessenger.of(
-                                            ctx,
-                                          ).showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                res.errorMessage ??
-                                                    'Photo upload failed.',
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                        break;
-                                      }
-                                    }
-                                    setSheetState(() => isUploading = false);
-                                  }
-                                },
-                          icon: const Icon(
-                            Icons.add_photo_alternate_outlined,
-                            color: Color(0xFFFF6A2A),
-                          ),
-                          label: Text(
-                            isUploading
-                                ? 'Uploading...'
-                                : 'Add Photos (${uploadedPhotos.length}/6)',
-                            style: const TextStyle(
-                              color: Color(0xFFFF6A2A),
+                          Text(
+                            'Poll options',
+                            style: GoogleFonts.plusJakartaSans(
                               fontWeight: FontWeight.w700,
+                              color: AppColors.lovyText,
                             ),
                           ),
-                          style: OutlinedButton.styleFrom(
-                            side: const BorderSide(color: Color(0xFFFF6A2A)),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
+                          const SizedBox(height: 8),
+                          ...pollOptionControllers.asMap().entries.map((entry) {
+                            final index = entry.key;
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: entry.value,
+                                      maxLength: 80,
+                                      decoration: InputDecoration(
+                                        counterText: '',
+                                        hintText: 'Option ${index + 1}',
+                                        filled: true,
+                                        fillColor: const Color(0xFFFBF6F2),
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            14,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  if (pollOptionControllers.length > 2)
+                                    IconButton(
+                                      onPressed: () => setSheetState(() {
+                                        pollOptionControllers
+                                            .removeAt(index)
+                                            .dispose();
+                                      }),
+                                      icon: const Icon(
+                                        Icons.remove_circle_outline,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            );
+                          }),
+                          if (pollOptionControllers.length < 4)
+                            TextButton.icon(
+                              onPressed: () => setSheetState(() {
+                                pollOptionControllers.add(
+                                  TextEditingController(),
+                                );
+                              }),
+                              icon: const Icon(Icons.add_circle_outline),
+                              label: const Text('Add option'),
                             ),
-                          ),
-                        ),
+                        ],
                         const SizedBox(height: AppSpacing.xl),
                         LovyPrimaryButton(
-                          text: 'Share Post',
+                          text: isPoll ? 'Create Poll' : 'Share Post',
                           onPressed: () async {
+                            if (isPoll) {
+                              final question = pollQuestionController.text
+                                  .trim();
+
+                              final options = pollOptionControllers
+                                  .map((c) => c.text.trim())
+                                  .toList();
+
+                              if (question.isEmpty ||
+                                  options.any((option) => option.isEmpty)) {
+                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Enter a question and all poll options.',
+                                    ),
+                                  ),
+                                );
+
+                                return;
+                              }
+
+                              Navigator.of(ctx).pop();
+
+                              final newPost = await _feedRepo.createPoll(
+                                question: question,
+                                options: options,
+                              );
+
+                              if (newPost != null && mounted) {
+                                setState(() => _posts.insert(0, newPost));
+                              } else if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      _feedRepo.lastErrorMessage ??
+                                          'Could not create this poll.',
+                                    ),
+                                  ),
+                                );
+                              }
+
+                              return;
+                            }
+
                             final text = textController.text.trim();
+
                             if (text.isEmpty && uploadedPhotos.isEmpty) return;
 
                             Navigator.of(ctx).pop();
@@ -1672,50 +2165,36 @@ class _FeedScreenState extends State<FeedScreen> {
                                       height: 18,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
-                                        valueColor:
-                                            AlwaysStoppedAnimation<Color>(
-                                              Color(0xFFFF6A2A),
-                                            ),
                                       ),
                                     )
                                   : const Icon(
                                       Icons.my_location_rounded,
                                       color: Color(0xFFFF6A2A),
-                                      size: 20,
                                     ),
-                              tooltip: 'Detect current location',
                               onPressed: isDetectingLocation
                                   ? null
                                   : () async {
                                       setSheetState(
                                         () => isDetectingLocation = true,
                                       );
-                                      final city =
-                                          await LocationService.getCurrentCity();
-                                      if (city != null && city.isNotEmpty) {
-                                        locationController.text = city;
-                                        _currentCity = city;
+                                      try {
+                                        final city =
+                                            await LocationService.getCurrentCity();
+                                        if (city != null && city.isNotEmpty) {
+                                          locationController.text = city;
+                                        }
+                                      } finally {
+                                        setSheetState(
+                                          () => isDetectingLocation = false,
+                                        );
                                       }
-                                      setSheetState(
-                                        () => isDetectingLocation = false,
-                                      );
                                     },
                             ),
-                            hintText: 'Location (e.g. Kathmandu, NY)',
+                            hintText: 'Add location',
                             filled: true,
                             fillColor: const Color(0xFFFBF6F2),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(
-                                color: Color(0xFFEADBCE),
-                              ),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(16),
-                              borderSide: const BorderSide(
-                                color: Color(0xFFFF6A2A),
-                                width: 1.8,
-                              ),
                             ),
                           ),
                         ),
@@ -2073,6 +2552,95 @@ class _FeedScreenState extends State<FeedScreen> {
     );
   }
 
+  Widget _buildFeedModeSwitch() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 12, 22, 14),
+      child: Container(
+        height: 58,
+        padding: const EdgeInsets.all(5),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF5F0EC),
+          borderRadius: BorderRadius.circular(19),
+        ),
+        child: Row(
+          children: [
+            _buildFeedModeTab(
+              'Post',
+              Icons.favorite_rounded,
+              !_showStories,
+              () => setState(() => _showStories = false),
+            ),
+            _buildFeedModeTab(
+              'Stories',
+              Icons.auto_awesome_rounded,
+              _showStories,
+              () {
+                setState(() => _showStories = true);
+                if (_storyUsers.isEmpty) _loadStories();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFeedModeTab(
+    String label,
+    IconData icon,
+    bool selected,
+    VoidCallback onTap,
+  ) {
+    return Expanded(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        decoration: BoxDecoration(
+          gradient: selected
+              ? const LinearGradient(
+                  colors: [Color(0xFFFF7845), Color(0xFFFF3F69)],
+                )
+              : null,
+          borderRadius: BorderRadius.circular(15),
+          boxShadow: selected
+              ? [
+                  BoxShadow(
+                    color: const Color(0xFFFF6338).withValues(alpha: 0.22),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ]
+              : const [],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(15),
+            onTap: onTap,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  color: selected ? Colors.white : const Color(0xFF8B7D74),
+                  size: 19,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: selected ? Colors.white : const Color(0xFF514943),
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -2082,80 +2650,1599 @@ class _FeedScreenState extends State<FeedScreen> {
         child: Column(
           children: [
             _buildTopBar(),
-            Expanded(
-              child: _isLoading
-                  ? const Center(
-                      child: CircularProgressIndicator(
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                          Color(0xFFFF6A2A),
+            _buildFeedModeSwitch(),
+            if (_showStories)
+              Expanded(child: _buildStoriesFeed())
+            else
+              Expanded(
+                child: _isLoading
+                    ? const Center(
+                        child: CircularProgressIndicator(
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            Color(0xFFFF6A2A),
+                          ),
                         ),
-                      ),
-                    )
-                  : _posts.isEmpty
-                  ? _buildEmptyState()
-                  : RefreshIndicator(
-                      onRefresh: () async {
-                        _loadUnreadNotifications();
-                        await _loadFeed(forceRefresh: true);
-                      },
-                      color: const Color(0xFFFF6A2A),
-                      child: ListView.separated(
-                        controller: _feedScrollController,
-                        physics: const AlwaysScrollableScrollPhysics(
-                          parent: BouncingScrollPhysics(),
-                        ),
-                        padding: const EdgeInsets.only(bottom: 90),
-                        itemCount: _posts.length + (_isLoadingMore ? 1 : 0),
-                        separatorBuilder: (context, index) => Container(
-                          height: 8,
-                          color: const Color(0xFFF8F5F2),
-                        ),
-                        itemBuilder: (context, index) {
-                          if (index >= _posts.length) {
-                            return const Padding(
-                              padding: EdgeInsets.all(20),
-                              child: Center(
-                                child: CircularProgressIndicator(
-                                  color: Color(0xFFFF6A2A),
+                      )
+                    : RefreshIndicator(
+                        onRefresh: () async {
+                          _loadUnreadNotifications();
+                          await Future.wait([
+                            _loadFeed(forceRefresh: true),
+                            _loadStories(),
+                          ]);
+                        },
+                        color: const Color(0xFFFF6A2A),
+                        child: ListView.separated(
+                          controller: _feedScrollController,
+                          physics: const AlwaysScrollableScrollPhysics(
+                            parent: BouncingScrollPhysics(),
+                          ),
+                          padding: const EdgeInsets.only(bottom: 90),
+                          itemCount:
+                              (_posts.isEmpty ? 1 : _posts.length) +
+                              (_posts.isNotEmpty && _isLoadingMore ? 1 : 0),
+                          separatorBuilder: (context, index) => Container(
+                            height: 8,
+                            color: const Color(0xFFF8F5F2),
+                          ),
+                          itemBuilder: (context, index) {
+                            if (_posts.isEmpty) {
+                              return SizedBox(
+                                height: 400,
+                                child: _buildEmptyState(),
+                              );
+                            }
+
+                            final postIndex = index;
+
+                            if (postIndex >= _posts.length) {
+                              return const Padding(
+                                padding: EdgeInsets.all(20),
+                                child: Center(
+                                  child: CircularProgressIndicator(
+                                    color: Color(0xFFFF6A2A),
+                                  ),
                                 ),
+                              );
+                            }
+
+                            return _FeedPostKeepAlive(
+                              key: ValueKey(_posts[postIndex].id),
+                              child: _buildFeedPostItem(
+                                _posts[postIndex],
+                                postIndex,
                               ),
                             );
-                          }
-
-                          // Keep this post's state and image widgets alive after it
-                          // scrolls off-screen. The key keeps state attached to the
-                          // same post when the list is updated.
-                          return _FeedPostKeepAlive(
-                            key: ValueKey(_posts[index].id),
-                            child: _buildFeedPostItem(_posts[index], index),
-                          );
-                        },
+                          },
+                        ),
                       ),
-                    ),
-            ),
+              ),
             if (!widget.isEmbedded) _buildBottomNav(),
           ],
         ),
       ),
-      floatingActionButton: Padding(
-        padding: EdgeInsets.only(bottom: widget.isEmbedded ? 16 : 70),
-        child: FloatingActionButton(
-          onPressed: _openCreatePostSheet,
-          backgroundColor: const Color(0xFFFF6A2A),
-          elevation: 6,
-          shape: const CircleBorder(),
-          child: Container(
-            width: 56,
-            height: 56,
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                colors: [Color(0xFFFF7A28), Color(0xFFFF4124)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+      floatingActionButton: _showStories
+          ? null
+          : Padding(
+              padding: EdgeInsets.only(bottom: widget.isEmbedded ? 16 : 70),
+              child: FloatingActionButton(
+                onPressed: _openCreatePostSheet,
+                backgroundColor: const Color(0xFFFF6A2A),
+                elevation: 6,
+                shape: const CircleBorder(),
+                child: Container(
+                  width: 56,
+                  height: 56,
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [Color(0xFFFF7A28), Color(0xFFFF4124)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.add_rounded,
+                    color: Colors.white,
+                    size: 30,
+                  ),
+                ),
               ),
-              shape: BoxShape.circle,
             ),
-            child: const Icon(Icons.add_rounded, color: Colors.white, size: 30),
+    );
+  }
+
+  Widget _buildStoriesFeed() {
+    final ownUsers = _storyUsers
+        .where(
+          (user) => user.userId == _currentUserId && user.stories.isNotEmpty,
+        )
+        .toList();
+    final ownStory = ownUsers.isNotEmpty ? ownUsers.first.stories.first : null;
+
+    final users = _storyUsers
+        .where((user) => user.userId != _currentUserId)
+        .toList();
+
+    if (_isLoadingStories && _storyUsers.isEmpty) {
+      return const Center(
+        child: CircularProgressIndicator(color: Color(0xFFFF6338)),
+      );
+    }
+
+    return RefreshIndicator(
+      color: const Color(0xFFFF6338),
+      onRefresh: _loadStories,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
+        padding: const EdgeInsets.fromLTRB(18, 18, 18, 100),
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Stories',
+                  style: TextStyle(
+                    fontSize: 23,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF29212A),
+                  ),
+                ),
+              ),
+              Text(
+                '${users.length} ${users.length == 1 ? 'person' : 'people'}',
+                style: const TextStyle(
+                  color: Color(0xFF958A91),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _createStory,
+              icon: const Icon(Icons.add_rounded, size: 19),
+              label: const Text('Create story'),
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFFF6338),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = (constraints.maxWidth / 165).floor().clamp(2, 4);
+              return GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 12,
+                  childAspectRatio: 0.68,
+                ),
+                itemCount: users.length + 1,
+                itemBuilder: (context, index) {
+                  if (index == 0) {
+                    return GestureDetector(
+                      onTap: ownStory != null
+                          ? () {
+                              final ownIndex = _storyUsers.indexWhere(
+                                (user) => user.userId == _currentUserId,
+                              );
+                              if (ownIndex >= 0) {
+                                _openStoryViewer(_storyUsers, ownIndex);
+                              }
+                            }
+                          : _createStory,
+                      child: Container(
+                        clipBehavior: Clip.antiAlias,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(18),
+                          color: ownStory == null
+                              ? const Color(0xFFF5F0EC)
+                              : null,
+                          gradient: ownStory == null
+                              ? null
+                              : const LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    Color(0xFFFFD54F),
+                                    Color(0xFFFF6338),
+                                    Color(0xFFE1306C),
+                                    Color(0xFF8A3FFC),
+                                  ],
+                                ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(
+                                0xFFE1306C,
+                              ).withValues(alpha: 0.18),
+                              blurRadius: 14,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: Stack(
+                          children: [
+                            Positioned(
+                              top: 10,
+                              left: 10,
+                              right: 10,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.90),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  ownStory == null
+                                      ? 'NO STORY YET'
+                                      : 'YOUR STORY',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: Color(0xFF554A50),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 1.2,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (ownStory != null)
+                              Positioned.fill(
+                                child: _StoryThumbnail(
+                                  imageUrl: ownStory.mediaUrl,
+                                  lqipUrl: ownStory.mediaLqipUrl,
+                                  previewUrl: ownStory.mediaPreviewUrl,
+                                  isVideo: ownStory.isVideo,
+                                  videoThumbnail: ownStory.isVideo
+                                      ? _getStoryVideoThumbnail(ownStory)
+                                      : null,
+                                  headers: {
+                                    'Authorization':
+                                        'Bearer ${ApiClient().accessToken ?? ''}',
+                                  },
+                                ),
+                              ),
+                            Positioned(
+                              left: 12,
+                              right: 12,
+                              bottom: 15,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    ownStory == null
+                                        ? 'No story yet'
+                                        : 'Your story',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    ownStory == null
+                                        ? 'Tap to create'
+                                        : 'Share a moment',
+                                    style: TextStyle(
+                                      color: ownStory == null
+                                          ? Colors.black
+                                          : Colors.white.withValues(alpha: 0.9),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+
+                  final userIndex = index - 1;
+                  final user = users[userIndex];
+                  final story = user.stories.first;
+                  final unseen = user.hasUnviewedStories;
+
+                  return GestureDetector(
+                    onTap: () => _openStoryViewer(users, userIndex),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: unseen
+                              ? const Color(0xFFFF6338)
+                              : const Color(0xFFE8E0E4),
+                          width: unseen ? 2 : 1,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.07),
+                            blurRadius: 12,
+                            offset: const Offset(0, 5),
+                          ),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(18),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            _StoryThumbnail(
+                              imageUrl: story.mediaUrl,
+                              lqipUrl: story.mediaLqipUrl,
+                              previewUrl: story.mediaPreviewUrl,
+                              isVideo: story.isVideo,
+                              videoThumbnail: story.isVideo
+                                  ? _getStoryVideoThumbnail(story)
+                                  : null,
+                              headers: {
+                                'Authorization':
+                                    'Bearer ${ApiClient().accessToken ?? ''}',
+                              },
+                            ),
+                            const DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Color(0x55000000),
+                                    Colors.transparent,
+                                    Color(0xCC000000),
+                                  ],
+                                  stops: [0, 0.42, 1],
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              top: 11,
+                              left: 10,
+                              right: 10,
+                              child: Row(
+                                children: [
+                                  unseen
+                                      ? AnimatedStoryRing(
+                                          size: 39,
+                                          padding: 2.5,
+                                          child: CircleAvatar(
+                                            radius: 17,
+                                            backgroundColor: const Color(
+                                              0xFFECE5DF,
+                                            ),
+                                            backgroundImage:
+                                                user.avatarUrl.isNotEmpty
+                                                ? CachedNetworkImageProvider(
+                                                    user.avatarUrl,
+                                                  )
+                                                : null,
+                                            child: user.avatarUrl.isEmpty
+                                                ? const Icon(
+                                                    Icons.person_rounded,
+                                                    size: 18,
+                                                  )
+                                                : null,
+                                          ),
+                                        )
+                                      : Container(
+                                          padding: const EdgeInsets.all(2.5),
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: Colors.white,
+                                              width: 1.5,
+                                            ),
+                                          ),
+                                          child: CircleAvatar(
+                                            radius: 17,
+                                            backgroundColor: const Color(
+                                              0xFFECE5DF,
+                                            ),
+                                            backgroundImage:
+                                                user.avatarUrl.isNotEmpty
+                                                ? CachedNetworkImageProvider(
+                                                    user.avatarUrl,
+                                                  )
+                                                : null,
+                                            child: user.avatarUrl.isEmpty
+                                                ? const Icon(
+                                                    Icons.person_rounded,
+                                                    size: 18,
+                                                  )
+                                                : null,
+                                          ),
+                                        ),
+                                  const Spacer(),
+                                  if (story.isVideo)
+                                    const Icon(
+                                      Icons.play_circle_fill_rounded,
+                                      color: Colors.white,
+                                      size: 25,
+                                    ),
+                                ],
+                              ),
+                            ),
+                            Positioned(
+                              left: 11,
+                              right: 9,
+                              bottom: 13,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    user.displayName.isEmpty
+                                        ? 'LovyDate user'
+                                        : user.displayName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w900,
+                                      shadows: [
+                                        Shadow(
+                                          color: Colors.black54,
+                                          blurRadius: 5,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    unseen ? 'New story' : 'Viewed',
+                                    style: TextStyle(
+                                      color: ownStory == null
+                                          ? Colors.black
+                                          : Colors.white.withValues(alpha: 0.9),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+          if (users.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 30),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.auto_awesome_rounded,
+                    size: 42,
+                    color: Colors.grey.shade400,
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'No stories yet',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    'Share a moment or check back later.',
+                    style: TextStyle(color: Colors.grey.shade600),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openStoryViewer(List<StoryUser> users, int index) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => StoryViewerScreen(
+          storyUsers: users,
+          initialUserIndex: index,
+          currentUserId: _currentUserId,
+          repository: _storiesRepo,
+        ),
+      ),
+    );
+    if (mounted) await _loadStories();
+  }
+
+  Future<void> _createStory() async {
+    XFile? file;
+    try {
+      file = await _picker.pickMedia();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not open gallery: $e')));
+      }
+      return;
+    }
+
+    if (file == null || !mounted) return;
+    final selectedFile = file;
+
+    final name = file.name.toLowerCase();
+    final mime = file.mimeType?.toLowerCase() ?? '';
+    final isVideo =
+        mime.startsWith('video/') ||
+        name.endsWith('.mp4') ||
+        name.endsWith('.mov') ||
+        name.endsWith('.m4v');
+
+    VideoPlayerController? previewController;
+    Duration? duration;
+
+    if (isVideo) {
+      try {
+        previewController = VideoPlayerController.file(File(selectedFile.path));
+        await previewController.initialize();
+        duration = previewController.value.duration;
+
+        if (duration.inMilliseconds > 40000) {
+          await previewController.dispose();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Story videos cannot exceed 40 seconds.'),
+              ),
+            );
+          }
+          return;
+        }
+
+        await previewController.setLooping(true);
+      } catch (_) {
+        await previewController?.dispose();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not read this video.')),
+          );
+        }
+        return;
+      }
+    }
+
+    if (!mounted) {
+      await previewController?.dispose();
+      return;
+    }
+
+    final captionController = TextEditingController();
+    String visibility = 'everyone';
+    bool uploading = false;
+    final videoPreviewController = previewController;
+
+    final musicPreviewPlayer = AudioPlayer();
+    List<MusicTrack> musicTracks = [];
+    MusicTrack? selectedMusic;
+    bool musicLoading = false;
+    String? previewingTrackId;
+    bool musicPreviewPaused = false;
+    int? previewStopAtMs;
+    musicPreviewPlayer.onPositionChanged.listen((position) {
+      final stopAt = previewStopAtMs;
+      if (stopAt != null && position.inMilliseconds >= stopAt) {
+        previewStopAtMs = null;
+        musicPreviewPaused = true;
+        unawaited(musicPreviewPlayer.pause());
+      }
+    });
+    bool originalAudioEnabled = true;
+    int originalAudioVolume = 100;
+    int musicVolume = 100;
+    int musicStartMs = 0;
+    int musicDurationMs = (duration?.inMilliseconds ?? 40000)
+        .clamp(1, 40000)
+        .toInt();
+
+    Future<void> startSelectedSegmentPreview(StateSetter updateEditor) async {
+      final track = selectedMusic;
+      if (track == null) return;
+
+      await musicPreviewPlayer.stop();
+      await musicPreviewPlayer.setSource(UrlSource(track.audioUrl));
+
+      final trackLength = await musicPreviewPlayer.getDuration();
+      final maxStart = trackLength == null
+          ? 120000
+          : (trackLength.inMilliseconds - 1).clamp(0, 120000);
+      final startMs = musicStartMs.clamp(0, maxStart).toInt();
+      final availableMs = trackLength == null
+          ? musicDurationMs
+          : (trackLength.inMilliseconds - startMs).clamp(1, 40000);
+      final segmentMs = musicDurationMs.clamp(1, availableMs).toInt();
+
+      previewStopAtMs = startMs + segmentMs;
+      await musicPreviewPlayer.setVolume(musicVolume / 100);
+      await musicPreviewPlayer.seek(Duration(milliseconds: startMs));
+      await musicPreviewPlayer.resume();
+
+      updateEditor(() {
+        musicStartMs = startMs;
+        musicDurationMs = segmentMs;
+        previewingTrackId = track.id;
+        musicPreviewPaused = false;
+      });
+    }
+
+    Future<void> openMusicPicker(StateSetter updateEditor) async {
+      updateEditor(() => musicLoading = true);
+
+      try {
+        musicTracks = await _storiesRepo.fetchMusicCatalog();
+      } catch (_) {
+        musicTracks = [];
+      }
+
+      updateEditor(() => musicLoading = false);
+
+      if (!mounted) return;
+
+      final chosen = await showModalBottomSheet<MusicTrack>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: const Color(0xFF17151A),
+        builder: (musicContext) => StatefulBuilder(
+          builder: (musicContext, updatePicker) => SafeArea(
+            child: SizedBox(
+              height: MediaQuery.of(musicContext).size.height * 0.72,
+              child: Column(
+                children: [
+                  const SizedBox(height: 12),
+                  Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.white24,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(20, 22, 20, 16),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.music_note_rounded,
+                          color: Color(0xFFFF6338),
+                          size: 25,
+                        ),
+                        SizedBox(width: 10),
+                        Text(
+                          'Add music',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 21,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Text(
+                      'Choose a track for your story',
+                      style: TextStyle(color: Colors.white60, fontSize: 13),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Expanded(
+                    child: musicLoading
+                        ? const Center(
+                            child: CircularProgressIndicator(
+                              color: Color(0xFFFF6338),
+                            ),
+                          )
+                        : musicTracks.isEmpty
+                        ? const Center(
+                            child: Text(
+                              'No music available.',
+                              style: TextStyle(color: Colors.white70),
+                            ),
+                          )
+                        : ListView.separated(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                            itemCount: musicTracks.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 8),
+                            itemBuilder: (context, index) {
+                              final track = musicTracks[index];
+                              final isSelected = selectedMusic?.id == track.id;
+                              final isPreviewing =
+                                  previewingTrackId == track.id;
+
+                              return Material(
+                                color: isSelected
+                                    ? const Color(0xFF39251F)
+                                    : const Color(0xFF252229),
+                                borderRadius: BorderRadius.circular(16),
+                                child: ListTile(
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 5,
+                                  ),
+                                  leading: Container(
+                                    width: 46,
+                                    height: 46,
+                                    decoration: BoxDecoration(
+                                      color: const Color(
+                                        0xFFFF6338,
+                                      ).withValues(alpha: 0.16),
+                                      borderRadius: BorderRadius.circular(13),
+                                    ),
+                                    child: const Icon(
+                                      Icons.music_note_rounded,
+                                      color: Color(0xFFFF805D),
+                                    ),
+                                  ),
+                                  title: Text(
+                                    track.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    ' ',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white60,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  trailing: IconButton.filled(
+                                    style: IconButton.styleFrom(
+                                      backgroundColor: const Color(0xFFFF6338),
+                                      foregroundColor: Colors.white,
+                                    ),
+                                    icon: Icon(
+                                      isPreviewing
+                                          ? (musicPreviewPaused
+                                                ? Icons.play_arrow_rounded
+                                                : Icons.pause_rounded)
+                                          : Icons.play_arrow_rounded,
+                                    ),
+                                    onPressed: () async {
+                                      if (isPreviewing && !musicPreviewPaused) {
+                                        await musicPreviewPlayer.pause();
+                                        updatePicker(() {
+                                          musicPreviewPaused = true;
+                                        });
+                                      } else if (isPreviewing &&
+                                          musicPreviewPaused) {
+                                        await musicPreviewPlayer.resume();
+                                        updatePicker(() {
+                                          musicPreviewPaused = false;
+                                        });
+                                      } else {
+                                        await musicPreviewPlayer.stop();
+                                        updatePicker(() {
+                                          previewingTrackId = track.id;
+                                          musicPreviewPaused = false;
+                                        });
+                                        await musicPreviewPlayer.play(
+                                          UrlSource(track.audioUrl),
+                                        );
+                                        if (musicContext.mounted) {
+                                          updatePicker(() {
+                                            musicPreviewPaused = false;
+                                          });
+                                        }
+                                      }
+                                    },
+                                  ),
+                                  onTap: () async {
+                                    await musicPreviewPlayer.stop();
+                                    if (musicContext.mounted) {
+                                      Navigator.pop(musicContext, track);
+                                    }
+                                  },
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          await musicPreviewPlayer.stop();
+                          if (musicContext.mounted) {
+                            Navigator.pop(musicContext);
+                          }
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white24),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(15),
+                          ),
+                        ),
+                        child: const Text('Cancel'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      if (chosen != null) {
+        updateEditor(() {
+          selectedMusic = chosen;
+          musicStartMs = 0;
+          musicDurationMs = (duration?.inMilliseconds ?? 40000)
+              .clamp(1, 40000)
+              .toInt();
+        });
+      }
+      await startSelectedSegmentPreview(updateEditor);
+    }
+
+    final uploaded = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFFFCFAF8),
+      showDragHandle: true,
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (sheetContext, sheetSetState) {
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  8,
+                  20,
+                  MediaQuery.of(sheetContext).viewInsets.bottom + 22,
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Create your story',
+                              style: TextStyle(
+                                fontSize: 23,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF292522),
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFEEE8),
+                              borderRadius: BorderRadius.circular(30),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  isVideo
+                                      ? Icons.videocam_rounded
+                                      : Icons.image_rounded,
+                                  size: 15,
+                                  color: Color(0xFFFF6338),
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  isVideo ? 'VIDEO' : 'PHOTO',
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    letterSpacing: 1,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFFFF6338),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 17),
+
+                      // Media preview
+                      Center(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(22),
+                          child: Container(
+                            width: double.infinity,
+                            constraints: const BoxConstraints(maxHeight: 390),
+                            color: const Color(0xFF171717),
+                            child: isVideo
+                                ? AspectRatio(
+                                    aspectRatio: videoPreviewController!
+                                        .value
+                                        .aspectRatio,
+                                    child: Stack(
+                                      alignment: Alignment.center,
+                                      children: [
+                                        VideoPlayer(videoPreviewController),
+                                        Positioned(
+                                          bottom: 12,
+                                          right: 12,
+                                          child: IconButton.filledTonal(
+                                            style: IconButton.styleFrom(
+                                              backgroundColor: Colors.black54,
+                                              foregroundColor: Colors.white,
+                                            ),
+                                            onPressed: () {
+                                              sheetSetState(() {
+                                                if (videoPreviewController
+                                                    .value
+                                                    .isPlaying) {
+                                                  videoPreviewController
+                                                      .pause();
+                                                } else {
+                                                  videoPreviewController.play();
+                                                }
+                                              });
+                                            },
+                                            icon: Icon(
+                                              videoPreviewController
+                                                      .value
+                                                      .isPlaying
+                                                  ? Icons.pause_rounded
+                                                  : Icons.play_arrow_rounded,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : Image.file(
+                                    File(selectedFile.path),
+                                    height: 390,
+                                    width: double.infinity,
+                                    fit: BoxFit.contain,
+                                    errorBuilder: (context, error, stack) =>
+                                        const SizedBox(
+                                          height: 220,
+                                          child: Icon(
+                                            Icons.broken_image_outlined,
+                                            color: Colors.white,
+                                            size: 48,
+                                          ),
+                                        ),
+                                  ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+
+                      const Text(
+                        'Add a caption',
+                        style: TextStyle(
+                          color: Color(0xFF514943),
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: captionController,
+                        maxLength: 300,
+                        maxLines: 2,
+                        enabled: !uploading,
+                        decoration: InputDecoration(
+                          hintText: 'Write something about this moment...',
+                          filled: true,
+                          fillColor: Colors.white,
+                          counterStyle: const TextStyle(
+                            color: Color(0xFF958980),
+                          ),
+                          contentPadding: const EdgeInsets.all(15),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: const BorderSide(
+                              color: Color(0xFFE9E1DB),
+                            ),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: const BorderSide(
+                              color: Color(0xFFE9E1DB),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      const SizedBox(height: 14),
+
+                      OutlinedButton.icon(
+                        onPressed: uploading
+                            ? null
+                            : () => openMusicPicker(sheetSetState),
+                        icon: const Icon(Icons.music_note_rounded),
+                        label: Text(
+                          selectedMusic == null ? 'Add music' : 'Change music ',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFFF6338),
+                          side: const BorderSide(color: Color(0xFFFF6338)),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                        ),
+                      ),
+
+                      if (selectedMusic != null) ...[
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.music_note_rounded,
+                              color: Color(0xFFFF6338),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip:
+                                  previewingTrackId == selectedMusic!.id &&
+                                      !musicPreviewPaused
+                                  ? 'Pause preview'
+                                  : 'Preview selected segment',
+                              onPressed: uploading
+                                  ? null
+                                  : () async {
+                                      if (previewingTrackId ==
+                                              selectedMusic!.id &&
+                                          !musicPreviewPaused) {
+                                        await musicPreviewPlayer.pause();
+                                        sheetSetState(() {
+                                          musicPreviewPaused = true;
+                                        });
+                                      } else if (previewingTrackId ==
+                                              selectedMusic!.id &&
+                                          musicPreviewPaused) {
+                                        await musicPreviewPlayer.resume();
+                                        sheetSetState(() {
+                                          musicPreviewPaused = false;
+                                        });
+                                      } else {
+                                        await startSelectedSegmentPreview(
+                                          sheetSetState,
+                                        );
+                                      }
+                                    },
+                              icon: Icon(
+                                previewingTrackId == selectedMusic!.id &&
+                                        !musicPreviewPaused
+                                    ? Icons.pause_circle_filled_rounded
+                                    : Icons.play_circle_fill_rounded,
+                              ),
+                              color: const Color(0xFFFF6338),
+                            ),
+                            IconButton(
+                              tooltip: 'Remove music',
+                              onPressed: uploading
+                                  ? null
+                                  : () async {
+                                      await musicPreviewPlayer.stop();
+                                      sheetSetState(() {
+                                        selectedMusic = null;
+                                      });
+                                    },
+                              icon: const Icon(Icons.close_rounded),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          'Select song section',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13,
+                          ),
+                        ),
+                        Text(
+                          's - s',
+                          style: const TextStyle(
+                            color: Color(0xFFFF6338),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          height: 58,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceEvenly,
+                                children: List.generate(40, (i) {
+                                  final h = 10.0 + ((i * 17 + 11) % 29);
+                                  return Container(
+                                    width: 3,
+                                    height: h,
+                                    decoration: BoxDecoration(
+                                      color: const Color(
+                                        0xFFFF6338,
+                                      ).withValues(alpha: 0.55),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                  );
+                                }),
+                              ),
+                              LayoutBuilder(
+                                builder: (context, constraints) {
+                                  const timelineMs = 120000.0;
+                                  final width = constraints.maxWidth;
+                                  final selectionWidth =
+                                      (musicDurationMs / timelineMs * width)
+                                          .clamp(36.0, width);
+                                  final maxStart = 120000 - musicDurationMs;
+                                  final left =
+                                      (musicStartMs / timelineMs * width).clamp(
+                                        0.0,
+                                        width - selectionWidth,
+                                      );
+
+                                  return GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTapDown: uploading
+                                        ? null
+                                        : (details) {
+                                            final tappedMs =
+                                                (details.localPosition.dx /
+                                                        width *
+                                                        timelineMs)
+                                                    .round();
+                                            sheetSetState(() {
+                                              musicStartMs =
+                                                  (tappedMs -
+                                                          musicDurationMs ~/ 2)
+                                                      .clamp(0, maxStart);
+                                            });
+                                            if (previewingTrackId ==
+                                                    selectedMusic?.id &&
+                                                !musicPreviewPaused) {
+                                              unawaited(
+                                                musicPreviewPlayer.seek(
+                                                  Duration(
+                                                    milliseconds: musicStartMs,
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          },
+                                    child: SizedBox(
+                                      height: 58,
+                                      child: Stack(
+                                        children: [
+                                          Positioned.fill(
+                                            child: Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.spaceEvenly,
+                                              children: List.generate(40, (i) {
+                                                final h =
+                                                    10.0 + ((i * 17 + 11) % 29);
+                                                return Container(
+                                                  width: 3,
+                                                  height: h,
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(
+                                                      0xFFFF6338,
+                                                    ).withValues(alpha: 0.45),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          4,
+                                                        ),
+                                                  ),
+                                                );
+                                              }),
+                                            ),
+                                          ),
+                                          Positioned(
+                                            left: left,
+                                            top: 2,
+                                            bottom: 2,
+                                            width: selectionWidth,
+                                            child: GestureDetector(
+                                              onHorizontalDragUpdate: uploading
+                                                  ? null
+                                                  : (details) {
+                                                      final shift =
+                                                          (details.delta.dx /
+                                                                  width *
+                                                                  timelineMs)
+                                                              .round();
+                                                      final nextStart =
+                                                          (musicStartMs + shift)
+                                                              .clamp(
+                                                                0,
+                                                                maxStart,
+                                                              )
+                                                              .toInt();
+                                                      sheetSetState(() {
+                                                        musicStartMs =
+                                                            nextStart;
+                                                      });
+                                                      if (previewingTrackId ==
+                                                              selectedMusic
+                                                                  ?.id &&
+                                                          !musicPreviewPaused) {
+                                                        unawaited(
+                                                          musicPreviewPlayer
+                                                              .seek(
+                                                                Duration(
+                                                                  milliseconds:
+                                                                      nextStart,
+                                                                ),
+                                                              ),
+                                                        );
+                                                      }
+                                                    },
+                                              child: Container(
+                                                decoration: BoxDecoration(
+                                                  color: const Color(
+                                                    0xFFFF6338,
+                                                  ).withValues(alpha: 0.22),
+                                                  border: Border.all(
+                                                    color: const Color(
+                                                      0xFFFF6338,
+                                                    ),
+                                                    width: 2,
+                                                  ),
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                ),
+                                                child: const Center(
+                                                  child: Icon(
+                                                    Icons
+                                                        .drag_indicator_rounded,
+                                                    color: Color(0xFFFF6338),
+                                                    size: 22,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                        Text(
+                          'Drag the highlighted section to choose which part of the song plays',
+                          style: TextStyle(fontSize: 11, color: Colors.black54),
+                        ),
+                      ],
+
+                      const SizedBox(height: 14),
+                      if (isVideo) ...[
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(24),
+                            onTap: uploading
+                                ? null
+                                : () async {
+                                    final enabled = !originalAudioEnabled;
+                                    sheetSetState(() {
+                                      originalAudioEnabled = enabled;
+                                    });
+                                    await videoPreviewController?.setVolume(
+                                      enabled
+                                          ? originalAudioVolume.clamp(0, 100) /
+                                                100
+                                          : 0,
+                                    );
+                                  },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 11,
+                              ),
+                              decoration: BoxDecoration(
+                                color: originalAudioEnabled
+                                    ? const Color(
+                                        0xFFFF6338,
+                                      ).withValues(alpha: 0.12)
+                                    : Colors.black12,
+                                borderRadius: BorderRadius.circular(24),
+                                border: Border.all(
+                                  color: originalAudioEnabled
+                                      ? const Color(0xFFFF6338)
+                                      : Colors.black26,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    originalAudioEnabled
+                                        ? Icons.volume_up_rounded
+                                        : Icons.volume_off_rounded,
+                                    size: 19,
+                                    color: originalAudioEnabled
+                                        ? const Color(0xFFFF6338)
+                                        : Colors.black54,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    originalAudioEnabled
+                                        ? 'Original sound ON'
+                                        : 'Original sound OFF',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: originalAudioEnabled
+                                          ? const Color(0xFFFF6338)
+                                          : Colors.black54,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+
+                      const SizedBox(height: 18),
+
+                      const Text(
+                        'Who can see your story?',
+                        style: TextStyle(
+                          color: Color(0xFF514943),
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _storyAudienceChoice(
+                              label: 'Everyone',
+                              subtitle: 'All allowed viewers',
+                              icon: Icons.public_rounded,
+                              selected: visibility == 'everyone',
+                              enabled: !uploading,
+                              onTap: () =>
+                                  sheetSetState(() => visibility = 'everyone'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _storyAudienceChoice(
+                              label: 'Friends',
+                              subtitle: 'Your matches',
+                              icon: Icons.favorite_rounded,
+                              selected: visibility == 'matches',
+                              enabled: !uploading,
+                              onTap: () =>
+                                  sheetSetState(() => visibility = 'matches'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 20),
+
+                      if (uploading) ...[
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: const LinearProgressIndicator(
+                            minHeight: 4,
+                            backgroundColor: Color(0xFFEADFD9),
+                            color: Color(0xFFFF6338),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          '%  Sharing your moment...',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Color(0xFF958980),
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+
+                      SizedBox(
+                        height: 54,
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFFFF6338),
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(17),
+                            ),
+                          ),
+                          onPressed: uploading
+                              ? null
+                              : () async {
+                                  sheetSetState(() {
+                                    uploading = true;
+                                  });
+
+                                  final story = await _storiesRepo.uploadStory(
+                                    file: selectedFile,
+                                    duration: duration,
+                                    caption: captionController.text.trim(),
+                                    musicTrackId: selectedMusic?.id,
+                                    musicStartMs: musicStartMs,
+                                    musicDurationMs: selectedMusic == null
+                                        ? null
+                                        : musicDurationMs,
+                                    musicVolume: musicVolume,
+                                    originalAudioEnabled: originalAudioEnabled,
+                                    originalAudioVolume: originalAudioVolume,
+                                    visibility: visibility,
+                                  );
+
+                                  if (!sheetContext.mounted) return;
+
+                                  if (story != null) {
+                                    Navigator.of(sheetContext).pop(true);
+                                  } else {
+                                    sheetSetState(() {
+                                      uploading = false;
+                                    });
+                                    ScaffoldMessenger.of(
+                                      sheetContext,
+                                    ).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          _storiesRepo.lastErrorMessage ??
+                                              'Story upload failed.',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                          icon: const Icon(Icons.send_rounded),
+                          label: Text(
+                            uploading ? 'Uploading...' : 'Share story',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    captionController.dispose();
+    await musicPreviewPlayer.stop();
+    await musicPreviewPlayer.dispose();
+    await previewController?.dispose();
+
+    if (uploaded == true && mounted) {
+      await _loadStories();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Story uploaded successfully.')),
+        );
+      }
+    }
+  }
+
+  Widget _storyAudienceChoice({
+    required String label,
+    required String subtitle,
+    required IconData icon,
+    required bool selected,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: selected ? const Color(0xFFFFF0EA) : Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: selected
+                  ? const Color(0xFFFF6338)
+                  : const Color(0xFFE9E1DB),
+              width: selected ? 1.5 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 21,
+                color: selected
+                    ? const Color(0xFFFF6338)
+                    : const Color(0xFF958980),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF292522),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: Color(0xFF958980),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (selected)
+                const Icon(
+                  Icons.check_circle_rounded,
+                  color: Color(0xFFFF6338),
+                  size: 17,
+                ),
+            ],
           ),
         ),
       ),
@@ -2364,13 +4451,13 @@ class _FeedScreenState extends State<FeedScreen> {
                           ],
                         ),
                       ),
-                      if (post.locationName.isNotEmpty ||
+                      if (post.authorCity.isNotEmpty ||
                           post.timeAgo.isNotEmpty ||
                           post.isEdited) ...[
                         const SizedBox(height: 2),
                         Row(
                           children: [
-                            if (post.locationName.isNotEmpty) ...[
+                            if (post.authorCity.isNotEmpty) ...[
                               const Icon(
                                 Icons.location_on_rounded,
                                 color: Color(0xFFFF6A2A),
@@ -2379,7 +4466,7 @@ class _FeedScreenState extends State<FeedScreen> {
                               const SizedBox(width: 2.5),
                               Flexible(
                                 child: Text(
-                                  post.locationName,
+                                  post.authorCity,
                                   style: GoogleFonts.plusJakartaSans(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w600,
@@ -2391,7 +4478,7 @@ class _FeedScreenState extends State<FeedScreen> {
                               ),
                               if (post.timeAgo.isNotEmpty)
                                 const Text(
-                                  ' • ',
+                                  ' ',
                                   style: TextStyle(
                                     color: Color(0xFF757575),
                                     fontSize: 11.5,
@@ -2409,7 +4496,7 @@ class _FeedScreenState extends State<FeedScreen> {
                             if (post.isEdited) ...[
                               const SizedBox(width: 4),
                               Text(
-                                '• Edited',
+                                'Edited',
                                 style: GoogleFonts.plusJakartaSans(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,
@@ -2440,6 +4527,10 @@ class _FeedScreenState extends State<FeedScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: _buildPostContentText(post.content),
             ),
+          ],
+          if (post.poll != null) ...[
+            const SizedBox(height: 12),
+            _buildPollCard(post, index),
           ],
           if (post.photos.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -2506,6 +4597,186 @@ class _FeedScreenState extends State<FeedScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildPollCard(FeedPost post, int postIndex) {
+    final poll = post.poll!;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFFAF7),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFF0E2D9)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.poll_rounded,
+                  color: Color(0xFFFF6A2A),
+                  size: 19,
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  'COMMUNITY POLL',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8,
+                    color: const Color(0xFFFF6A2A),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ...poll.options.map((option) {
+              final selected = poll.selectedOptionId == option.id;
+              final showResults = poll.hasVoted;
+              final progress = (option.percentage / 100)
+                  .clamp(0.0, 1.0)
+                  .toDouble();
+
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 9),
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(13),
+                    onTap: showResults
+                        ? null
+                        : () async {
+                            final updatedPoll = await _feedRepo.voteOnPoll(
+                              post.id,
+                              option.id,
+                            );
+
+                            if (updatedPoll != null &&
+                                mounted &&
+                                postIndex < _posts.length &&
+                                _posts[postIndex].id == post.id) {
+                              setState(() {
+                                _posts[postIndex] = _posts[postIndex].copyWith(
+                                  poll: updatedPoll,
+                                );
+                              });
+                            } else if (updatedPoll == null && mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    _feedRepo.lastErrorMessage ??
+                                        'Could not submit your vote.',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: selected && showResults
+                            ? const Color(0xFFFFF0E8)
+                            : Colors.white,
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(
+                          color: selected && showResults
+                              ? const Color(0xFFFF6A2A)
+                              : const Color(0xFFEFE5DF),
+                          width: selected && showResults ? 1.4 : 1,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  option.text,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.lovyText,
+                                  ),
+                                ),
+                              ),
+                              if (showResults) ...[
+                                Text(
+                                  '${option.percentage.toStringAsFixed(0)}%',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: const Color(0xFFFF6A2A),
+                                  ),
+                                ),
+                                if (selected) ...[
+                                  const SizedBox(width: 5),
+                                  const Icon(
+                                    Icons.check_circle_rounded,
+                                    color: Color(0xFFFF6A2A),
+                                    size: 17,
+                                  ),
+                                ],
+                              ],
+                            ],
+                          ),
+                          if (showResults) ...[
+                            const SizedBox(height: 9),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(20),
+                              child: LinearProgressIndicator(
+                                value: progress,
+                                minHeight: 5,
+                                backgroundColor: const Color(0xFFF0E8E3),
+                                valueColor: const AlwaysStoppedAnimation<Color>(
+                                  Color(0xFFFF6A2A),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              '${option.voteCount} ${option.voteCount == 1 ? 'vote' : 'votes'}',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 10.5,
+                                color: const Color(0xFF858087),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
+            if (poll.hasVoted)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  '${poll.totalVotes} total ${poll.totalVotes == 1 ? 'vote' : 'votes'}',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFF858087),
+                  ),
+                ),
+              )
+            else
+              Text(
+                'Choose one option to vote',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 11,
+                  color: const Color(0xFF858087),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

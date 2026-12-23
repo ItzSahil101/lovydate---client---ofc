@@ -9,8 +9,8 @@ class DiscoveryFilters {
 
   const DiscoveryFilters({
     this.gender = 'Everyone',
-    this.ageRange = const RangeValues(18, 45),
-    this.maxDistanceKm = 50,
+    this.ageRange = const RangeValues(18, 65),
+    this.maxDistanceKm = 300,
     this.relationshipGoal,
     this.verifiedOnly = false,
   });
@@ -33,18 +33,26 @@ class DiscoveryFilters {
 
   Map<String, String> toQueryParams() {
     final params = <String, String>{};
-    if (gender != 'Everyone') {
-      params['gender'] = gender;
-    }
+
+    params['gender'] = gender;
+
     params['minAge'] = ageRange.start.round().toString();
+
     params['maxAge'] = ageRange.end.round().toString();
+
     params['maxDistanceKm'] = maxDistanceKm.round().toString();
+
     if (relationshipGoal != null && relationshipGoal!.isNotEmpty) {
       params['relationshipGoal'] = relationshipGoal!;
     }
+
     if (verifiedOnly) {
       params['verifiedOnly'] = 'true';
     }
+
     return params;
   }
 }
+
+
+

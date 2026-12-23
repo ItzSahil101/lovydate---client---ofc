@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/theme/app_colors.dart';
@@ -93,16 +93,14 @@ class _CompatibilityQuestionnaireScreenState
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSaving = false);
-      _showMessage(
-        e.toString().replaceFirst('Exception: ', ''),
-      );
+      _showMessage(e.toString().replaceFirst('Exception: ', ''));
     }
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -112,13 +110,11 @@ class _CompatibilityQuestionnaireScreenState
       body: SafeArea(
         child: _isLoading
             ? const Center(
-                child: CircularProgressIndicator(
-                  color: AppColors.lovyOrange,
-                ),
+                child: CircularProgressIndicator(color: AppColors.lovyOrange),
               )
             : _error != null
-                ? _buildError()
-                : _buildQuestionnaire(),
+            ? _buildError()
+            : _buildQuestionnaire(),
       ),
     );
   }
@@ -155,6 +151,16 @@ class _CompatibilityQuestionnaireScreenState
               ),
             ),
             const SizedBox(height: 24),
+            TextButton(
+              onPressed: _isSaving
+                  ? null
+                  : () => Navigator.of(context).pop(true),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.lovyOrange,
+                minimumSize: const Size(double.infinity, 44),
+              ),
+              child: const Text('Skip for now'),
+            ),
             LovyPrimaryButton(
               text: 'Try Again',
               onPressed: () {
@@ -170,6 +176,10 @@ class _CompatibilityQuestionnaireScreenState
               onPressed: () => Navigator.of(context).pop(),
               child: const Text('Go Back'),
             ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Skip for now'),
+            ),
           ],
         ),
       ),
@@ -178,7 +188,18 @@ class _CompatibilityQuestionnaireScreenState
 
   Widget _buildQuestionnaire() {
     if (_questions.isEmpty) {
-      return const Center(child: Text('No questions available.'));
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('No questions available.'),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Skip for now'),
+            ),
+          ],
+        ),
+      );
     }
 
     final question = _questions[_currentIndex];
@@ -211,7 +232,6 @@ class _CompatibilityQuestionnaireScreenState
                 ),
               ),
               const Spacer(),
-              const SizedBox(width: 48),
             ],
           ),
         ),
@@ -305,9 +325,7 @@ class _CompatibilityQuestionnaireScreenState
                           : Colors.white,
                       borderRadius: BorderRadius.circular(17),
                       child: InkWell(
-                        onTap: _isSaving
-                            ? null
-                            : () => _selectOption(option),
+                        onTap: _isSaving ? null : () => _selectOption(option),
                         borderRadius: BorderRadius.circular(17),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 180),
@@ -378,18 +396,26 @@ class _CompatibilityQuestionnaireScreenState
           padding: const EdgeInsets.fromLTRB(24, 14, 24, 20),
           decoration: const BoxDecoration(
             color: Colors.white,
-            border: Border(
-              top: BorderSide(color: AppColors.lovyBorder),
-            ),
+            border: Border(top: BorderSide(color: AppColors.lovyBorder)),
           ),
           child: Column(
             children: [
+              TextButton(
+                onPressed: _isSaving
+                    ? null
+                    : () => Navigator.of(context).pop(true),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.lovyOrange,
+                  minimumSize: const Size(double.infinity, 44),
+                ),
+                child: const Text('Skip for now'),
+              ),
               LovyPrimaryButton(
                 text: _isSaving
                     ? 'Saving...'
                     : isLastQuestion
-                        ? 'Save My Preferences'
-                        : 'Continue',
+                    ? 'Save My Preferences'
+                    : 'Continue',
                 icon: isLastQuestion
                     ? Icons.check_rounded
                     : Icons.arrow_forward_rounded,

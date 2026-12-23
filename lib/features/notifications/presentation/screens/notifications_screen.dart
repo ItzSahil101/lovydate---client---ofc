@@ -1,8 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/network/api_config.dart';
+import '../../../../core/network/api_client.dart';
+import '../../../stories/data/stories_repository.dart';
+import '../../../stories/models/story.dart';
+import '../../../stories/presentation/screens/story_viewer_screen.dart';
+import '../../../stories/presentation/widgets/animated_story_ring.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../auth/auth_routes.dart';
+import '../../../world/presentation/screens/world_screen.dart';
 import '../../../feed/data/feed_repository.dart';
 import '../../../feed/models/feed_post.dart';
 import '../../../feed/models/post_comment.dart';
@@ -34,6 +40,8 @@ class _NotificationsScreenState extends State<NotificationsScreen>
   late final TabController _tabController;
 
   List<NotificationItem> _notifications = [];
+  final StoriesRepository _storiesRepo = StoriesRepository();
+  List<StoryUser> _storyUsers = [];
   bool _isLoading = true;
 
   @override
@@ -44,6 +52,7 @@ class _NotificationsScreenState extends State<NotificationsScreen>
     _feedRepo = FeedRepository();
     _tabController = TabController(length: 3, vsync: this);
     _loadNotifications();
+    _loadStories();
   }
 
   @override
@@ -80,7 +89,47 @@ class _NotificationsScreenState extends State<NotificationsScreen>
     }
   }
 
-  // ── Tap handler ────────────────────────────────────────────────────────────
+  Future<void> _loadStories() async {
+    try {
+      final users = await _storiesRepo.fetchStories();
+      if (mounted) setState(() => _storyUsers = users);
+    } catch (_) {
+      // Notifications remain usable if stories fail to load.
+    }
+  }
+
+  Future<void> _openSenderStories(NotificationItem item) async {
+    final index = _storyUsers.indexWhere(
+      (user) => user.userId == item.senderId && user.stories.isNotEmpty,
+    );
+    if (index < 0) return;
+
+    if (!item.isRead) {
+      _repo.markAsRead(item.id);
+      if (mounted) {
+        setState(() {
+          _notifications = _notifications
+              .map((n) => n.id == item.id ? n.copyWith(isRead: true) : n)
+              .toList();
+        });
+      }
+    }
+
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => StoryViewerScreen(
+          storyUsers: _storyUsers,
+          initialUserIndex: index,
+          currentUserId: ApiClient().currentUserId ?? '',
+          repository: _storiesRepo,
+        ),
+      ),
+    );
+    if (mounted) _loadStories();
+  }
+
+  // ── Tap handler ─────────────────────────────────────────
   Future<void> _handleNotificationTap(NotificationItem item) async {
     // 1. Mark as read immediately (optimistic)
     if (!item.isRead) {
@@ -99,13 +148,18 @@ class _NotificationsScreenState extends State<NotificationsScreen>
       case 'like':
       case 'comment':
       case 'mention':
-        // These all relate to a post – open the post's comments sheet
+        // These all relate to a post - open the post's comments sheet
         if (item.entityId != null && item.entityId!.isNotEmpty) {
           await _openPostComments(item.entityId!);
         } else {
           // Fallback: open feed if we have no post id
           _navigateToFeed();
         }
+        break;
+      case 'world_message':
+        Navigator.of(
+          context,
+        ).push(MaterialPageRoute<void>(builder: (_) => const WorldScreen()));
         break;
       case 'match':
         // Open the sender's profile
@@ -120,14 +174,14 @@ class _NotificationsScreenState extends State<NotificationsScreen>
     }
   }
 
-  // ── Navigate to Feed tab ───────────────────────────────────────────────────
+  // ── Navigate to Feed tab ─────────────────────────────────
   void _navigateToFeed() {
     Navigator.of(
       context,
     ).pushNamedAndRemoveUntil(AuthRoutes.feed, (route) => false);
   }
 
-  // ── Fetch the post then show comments sheet ────────────────────────────────
+  // ── Fetch the post then show comments sheet ──────────────
   Future<void> _openPostComments(String postId) async {
     // Show a loading indicator while we fetch
     showDialog(
@@ -148,7 +202,7 @@ class _NotificationsScreenState extends State<NotificationsScreen>
     Navigator.of(context).pop(); // close loading dialog
 
     if (post == null) {
-      // Couldn't fetch post – fall back to opening the feed
+      // Couldn't fetch post - fall back to opening the feed
       _navigateToFeed();
       return;
     }
@@ -157,7 +211,7 @@ class _NotificationsScreenState extends State<NotificationsScreen>
     _showCommentsSheet(post);
   }
 
-  // ── Inline comments sheet (mirrors FeedScreen's _openCommentsSheet) ────────
+  // ── Inline comments sheet ────────────────────────────────
   void _showCommentsSheet(FeedPost post) {
     final commentController = TextEditingController();
     List<PostComment> comments = [];
@@ -328,7 +382,7 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                         child: TextField(
                           controller: commentController,
                           decoration: InputDecoration(
-                            hintText: 'Add a comment…',
+                            hintText: 'Add a comment...',
                             hintStyle: const TextStyle(
                               color: Color(0xFF8E8E93),
                               fontSize: 14,
@@ -391,7 +445,7 @@ class _NotificationsScreenState extends State<NotificationsScreen>
     );
   }
 
-  // ── User profile preview sheet ─────────────────────────────────────────────
+  // ── User profile preview sheet ──────────────────────────
   void _openUserProfile(String userId, String fallbackName) {
     showModalBottomSheet(
       context: context,
@@ -595,6 +649,9 @@ class _NotificationsScreenState extends State<NotificationsScreen>
             ? 'Tap to view post'
             : 'Tap to view feed';
         break;
+      case 'world_message':
+        actionHint = 'Tap to open Lovy World';
+        break;
       case 'match':
         actionHint = 'Tap to view profile';
         break;
@@ -613,41 +670,90 @@ class _NotificationsScreenState extends State<NotificationsScreen>
             Stack(
               clipBehavior: Clip.none,
               children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: item.isRead
-                          ? Colors.grey.shade200
-                          : const Color(0xFFFF7A28),
-                      width: 2,
-                    ),
-                  ),
-                  child: ClipOval(
-                    child: item.senderAvatar.isNotEmpty
-                        ? CachedNetworkImage(
-                            imageUrl: ApiConfig.resolveImageUrl(
-                              item.senderAvatar,
-                            ),
-                            fit: BoxFit.cover,
-                            memCacheWidth: 144,
-                            fadeInDuration: const Duration(milliseconds: 150),
-                            placeholder: (_, _) =>
-                                Container(color: const Color(0xFFF3EDE8)),
-                            errorWidget: (_, _, _) => const Icon(
-                              Icons.person_rounded,
-                              color: Color(0xFFD6CDC7),
-                              size: 28,
-                            ),
-                          )
-                        : const Icon(
-                            Icons.person_rounded,
-                            color: Color(0xFFD6CDC7),
-                            size: 28,
+                GestureDetector(
+                  onTap:
+                      _storyUsers.any(
+                        (user) =>
+                            user.userId == item.senderId &&
+                            user.stories.isNotEmpty,
+                      )
+                      ? () => _openSenderStories(item)
+                      : null,
+                  child:
+                      _storyUsers.any(
+                        (user) =>
+                            user.userId == item.senderId &&
+                            user.stories.isNotEmpty,
+                      )
+                      ? AnimatedStoryRing(
+                          size: 48,
+                          padding: 2.5,
+                          child: ClipOval(
+                            child: item.senderAvatar.isNotEmpty
+                                ? CachedNetworkImage(
+                                    imageUrl: ApiConfig.resolveImageUrl(
+                                      item.senderAvatar,
+                                    ),
+                                    fit: BoxFit.cover,
+                                    memCacheWidth: 144,
+                                    fadeInDuration: const Duration(
+                                      milliseconds: 150,
+                                    ),
+                                    placeholder: (_, _) => Container(
+                                      color: const Color(0xFFF3EDE8),
+                                    ),
+                                    errorWidget: (_, _, _) => const Icon(
+                                      Icons.person_rounded,
+                                      color: Color(0xFFD6CDC7),
+                                      size: 28,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.person_rounded,
+                                    color: Color(0xFFD6CDC7),
+                                    size: 28,
+                                  ),
                           ),
-                  ),
+                        )
+                      : Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: item.isRead
+                                  ? Colors.grey.shade200
+                                  : const Color(0xFFFF7A28),
+                              width: 2,
+                            ),
+                          ),
+                          child: ClipOval(
+                            child: item.senderAvatar.isNotEmpty
+                                ? CachedNetworkImage(
+                                    imageUrl: ApiConfig.resolveImageUrl(
+                                      item.senderAvatar,
+                                    ),
+                                    fit: BoxFit.cover,
+                                    memCacheWidth: 144,
+                                    fadeInDuration: const Duration(
+                                      milliseconds: 150,
+                                    ),
+                                    placeholder: (_, _) => Container(
+                                      color: const Color(0xFFF3EDE8),
+                                    ),
+                                    errorWidget: (_, _, _) => const Icon(
+                                      Icons.person_rounded,
+                                      color: Color(0xFFD6CDC7),
+                                      size: 28,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.person_rounded,
+                                    color: Color(0xFFD6CDC7),
+                                    size: 28,
+                                  ),
+                          ),
+                        ),
                 ),
                 Positioned(
                   bottom: -2,
@@ -785,7 +891,7 @@ class _NotificationsScreenState extends State<NotificationsScreen>
   }
 }
 
-// ── User profile preview sheet ─────────────────────────────────────────────
+// ── User profile preview sheet ──────────────────────────
 
 class _UserProfilePreviewSheet extends StatefulWidget {
   final String userId;

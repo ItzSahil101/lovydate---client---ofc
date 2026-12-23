@@ -1,4 +1,10 @@
 import 'package:flutter/material.dart';
+import '../../core/navigation/app_route_names.dart';
+import '../chat/models/chat_conversation.dart';
+import '../chat/presentation/screens/chat_conversation_screen.dart';
+import '../stories/data/stories_repository.dart';
+import '../stories/models/story.dart';
+import '../stories/presentation/screens/story_viewer_screen.dart';
 
 import '../main/presentation/screens/main_navigation_screen.dart';
 import '../onboarding/presentation/screens/location_permission_screen.dart';
@@ -97,6 +103,25 @@ class AuthRoutes {
       case profile:
         return _smoothRoute(
           const MainNavigationScreen(initialIndex: 4),
+          settings,
+        );
+      case AppRouteNames.chatConversation:
+        return _smoothRoute(
+          ChatConversationScreen(
+            conversation: settings.arguments as ChatConversation,
+          ),
+          settings,
+        );
+
+      case AppRouteNames.storyViewer:
+        final args = settings.arguments as Map<String, dynamic>;
+        return _smoothRoute(
+          StoryViewerScreen(
+            storyUsers: args['storyUsers'] as List<StoryUser>,
+            initialUserIndex: args['initialUserIndex'] as int,
+            currentUserId: args['currentUserId'] as String,
+            repository: args['repository'] as StoriesRepository?,
+          ),
           settings,
         );
 

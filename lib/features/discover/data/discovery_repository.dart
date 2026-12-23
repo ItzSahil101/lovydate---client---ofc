@@ -67,7 +67,7 @@ class DiscoveryRepository {
     try {
       final response = await _apiClient.post(
         '/likes',
-        body: {'targetUserId': candidateId},
+        body: {'targetUserId': candidateId, 'source': 'discover'},
       );
       if (response.isSuccess && response.data is Map) {
         final isMatch = response.data['isMatch'] == true;
@@ -97,10 +97,52 @@ class DiscoveryRepository {
     try {
       return await _apiClient.post(
         '/likes/pass',
-        body: {'targetUserId': candidateId},
+        body: {'targetUserId': candidateId, 'source': 'discover'},
       );
     } catch (error) {
       return ApiResponse(isSuccess: false, errorMessage: error.toString());
+    }
+  }
+
+  Future<ApiResponse<dynamic>> undoLatestAction() async {
+    try {
+      return await _apiClient.post('/likes/undo');
+    } catch (error) {
+      return ApiResponse(isSuccess: false, errorMessage: error.toString());
+    }
+  }
+
+  Future<List<DiscoveryCandidate>> resetFeed({int limit = 20}) async {
+    try {
+      final response = await _apiClient.post(
+        '/discovery/reset',
+        body: {'limit': limit},
+      );
+
+      if (!response.isSuccess || response.data == null) return [];
+
+      final data = response.data;
+      final items = data is Map<String, dynamic> && data['items'] is List
+          ? data['items'] as List<dynamic>
+          : data is List
+          ? data
+          : <dynamic>[];
+
+      return items
+          .whereType<Map>()
+          .map((item) {
+            try {
+              return DiscoveryCandidate.fromJson(
+                Map<String, dynamic>.from(item),
+              );
+            } catch (_) {
+              return null;
+            }
+          })
+          .whereType<DiscoveryCandidate>()
+          .toList();
+    } catch (_) {
+      return [];
     }
   }
 }

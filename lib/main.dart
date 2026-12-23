@@ -13,6 +13,7 @@ import 'features/feed/data/feed_repository.dart';
 import 'features/chat/models/chat_conversation.dart';
 import 'features/chat/presentation/screens/chat_conversation_screen.dart';
 import 'features/feed/models/feed_post.dart';
+import 'features/world/presentation/screens/world_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -71,6 +72,17 @@ void _handleNotificationClick(Map<String, dynamic> payload) {
   final partnerName = payload['partnerName']?.toString() ?? 'Match';
   final partnerPhotoUrl = payload['partnerPhotoUrl']?.toString() ?? '';
 
+  if (type == 'world_message') {
+    navigator.pushNamedAndRemoveUntil(
+      AuthRoutes.main,
+      (route) => false,
+      arguments: 2,
+    );
+    navigator.push(
+      MaterialPageRoute<void>(builder: (_) => const WorldScreen()),
+    );
+    return;
+  }
   if (type == 'chat' || type == 'message' || destinationType == 'chat') {
     if (conversationId != null && conversationId.isNotEmpty) {
       navigator.pushNamedAndRemoveUntil(
@@ -183,4 +195,3 @@ class LovyDateApp extends StatelessWidget {
     );
   }
 }
-

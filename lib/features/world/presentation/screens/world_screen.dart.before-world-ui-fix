@@ -1,0 +1,1557 @@
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../data/world_repository.dart';
+import '../../data/world_socket_service.dart';
+import '../../models/world_message.dart';
+import '../../../profile/models/user_profile.dart';
+import '../../../profile/presentation/screens/user_profile_detail_screen.dart';
+
+class WorldScreen extends StatefulWidget {
+  const WorldScreen({super.key});
+
+  @override
+  State<WorldScreen> createState() => _WorldScreenState();
+}
+
+class _WorldScreenState extends State<WorldScreen> {
+  final WorldRepository _repository = WorldRepository();
+  final WorldSocketService _socket = WorldSocketService();
+  final TextEditingController _messageController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+
+  final List<WorldMessage> _messages = [];
+
+  bool _loading = true;
+  bool _initializing = false;
+  bool _connected = false;
+  int _incomingRequestCount = 0;
+  int _onlineCount = 0;
+  bool _sending = false;
+  String? _error;
+  DateTime? _lastSentAt;
+  bool _worldNotificationsEnabled = true;
+  String? _worldNotificationsMutedUntil;
+  bool _worldNotificationsMutedForever = false;
+
+  bool get _worldNotificationsEffectivelyEnabled {
+    if (!_worldNotificationsEnabled || _worldNotificationsMutedForever) {
+      return false;
+    }
+    final mutedUntil = _worldNotificationsMutedUntil;
+    if (mutedUntil == null) return true;
+    final date = DateTime.tryParse(mutedUntil);
+    return date == null || !date.isAfter(DateTime.now());
+  }
+
+  static const Color _orange = Color(0xFFFF6A2A);
+
+  @override
+  void initState() {
+    super.initState();
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    if (_initializing) return;
+
+    _initializing = true;
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _connected = false;
+        _error = null;
+      });
+    }
+
+    try {
+      await _repository.joinWorld();
+      final messages = await _repository.fetchMessages();
+
+      if (!mounted) return;
+      setState(() {
+        _messages
+          ..clear()
+          ..addAll(messages.take(150));
+        _loading = false;
+      });
+
+      await _refreshIncomingRequestCount();
+
+      await _showWorldGuideIfNeeded();
+
+      _socket.connect(
+        onConnected: () {
+          if (mounted) {
+            setState(() {
+              _connected = true;
+              _error = null;
+            });
+          }
+        },
+        onDisconnected: () {
+          if (mounted) {
+            setState(() => _connected = false);
+          }
+        },
+        onMessage: _handleIncomingMessage,
+        onMessageUnsent: (id) {
+          if (!mounted) return;
+          setState(() => _messages.removeWhere((item) => item.id == id));
+        },
+        onMessageUpdated: _handleUpdatedMessage,
+        onOnlineCount: (count) {
+          if (mounted) setState(() => _onlineCount = count);
+        },
+        onProfileRequestReceived: _refreshIncomingRequestCount,
+        onProfileRequestAccepted: () {
+          if (mounted) {
+            _showMessage(
+              'Your World profile request was accepted. Profile details remain private until mutual consent.',
+            );
+          }
+        },
+        onError: (message) {
+          if (mounted) {
+            setState(() {
+              _connected = false;
+              _error = message;
+            });
+          }
+        },
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _connected = false;
+        _error = e.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      _initializing = false;
+    }
+  }
+
+  Future<void> _showWorldGuideIfNeeded() async {
+    final prefs = await SharedPreferences.getInstance();
+    const key = 'world_welcome_guide_seen';
+
+    if (prefs.getBool(key) == true || !mounted) return;
+
+    await prefs.setBool(key, true);
+    if (!mounted) return;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF0E9),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: const Icon(
+                  Icons.public_rounded,
+                  color: Color(0xFFFF6A2A),
+                  size: 28,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                'Welcome to Lovy World',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w800,
+                  color: const Color(0xFF242424),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Connect with people around the world while keeping your identity private.',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 13,
+                  color: Colors.black54,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 20),
+              _guideItem(
+                Icons.visibility_off_rounded,
+                'Anonymous by default',
+                'Your real name and photos stay hidden.',
+              ),
+              _guideItem(
+                Icons.tag_rounded,
+                'Your World ID',
+                'Use your anonymous ID to be recognized.',
+              ),
+              _guideItem(
+                Icons.handshake_outlined,
+                'Mutual consent',
+                'Send a profile request. Identity is revealed only after acceptance.',
+              ),
+              _guideItem(
+                Icons.shield_outlined,
+                'Stay safe',
+                'Block or report members when needed. Keep personal details private.',
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFF6A2A),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: Text(
+                    "Got it, let's explore",
+                    style: GoogleFonts.plusJakartaSans(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _guideItem(IconData icon, String title, String description) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 15),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: _orange, size: 21),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  description,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12,
+                    color: Colors.black54,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _handleIncomingMessage(dynamic data) {
+    if (data is! Map) return;
+
+    try {
+      final message = WorldMessage.fromJson(Map<String, dynamic>.from(data));
+
+      if (!mounted || message.id.isEmpty) return;
+
+      setState(() {
+        if (_messages.any((item) => item.id == message.id)) return;
+        _messages.add(message);
+        if (_messages.length > 150) _messages.removeAt(0);
+      });
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scrollController.hasClients) {
+          _scrollController.animateTo(
+            _scrollController.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    } catch (_) {
+      debugPrint('WORLD MESSAGE PARSE ERROR');
+    }
+  }
+
+  void _handleUpdatedMessage(dynamic data) {
+    if (data is! Map || !mounted) return;
+
+    try {
+      final updated = WorldMessage.fromJson(Map<String, dynamic>.from(data));
+      if (updated.id.isEmpty) return;
+
+      final index = _messages.indexWhere((message) => message.id == updated.id);
+      if (index == -1) return;
+
+      setState(() {
+        _messages[index] = updated;
+      });
+    } catch (error) {
+      debugPrint('WORLD MESSAGE UPDATE ERROR: $error');
+    }
+  }
+
+  Future<void> _sendMessage() async {
+    final content = _messageController.text.trim();
+
+    if (content.isEmpty || _sending) return;
+
+    if (!_connected) {
+      _showMessage('Connecting to World. Please wait.');
+      return;
+    }
+
+    final now = DateTime.now();
+    if (_lastSentAt != null &&
+        now.difference(_lastSentAt!) < const Duration(seconds: 1)) {
+      _showMessage('Please wait before sending another message.');
+      return;
+    }
+
+    setState(() => _sending = true);
+
+    try {
+      _socket.sendMessage(content);
+      _lastSentAt = now;
+      _messageController.clear();
+    } catch (e) {
+      _showMessage('Message could not be sent. Please try again.');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _requestProfile(String anonymousId) async {
+    try {
+      final result = await _repository.requestProfile(anonymousId);
+      if (!mounted) return;
+
+      final status = result['status']?.toString() ?? 'pending';
+      if (status == 'accepted') {
+        if (!mounted) return;
+        await _openConsentedProfile(anonymousId);
+      } else {
+        _showProfileRequestSentDialog();
+      }
+    } catch (e) {
+      _showMessage(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _openConsentedProfile(String anonymousId) async {
+    try {
+      final profileJson = await _repository.fetchConsentedProfile(anonymousId);
+      if (!mounted) return;
+
+      final profile = UserProfile.fromJson(profileJson);
+      await UserProfileDetailScreen.show(context, profile);
+    } catch (e) {
+      _showMessage(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _reportMember(String anonymousId) async {
+    const reasons = [
+      'Spam',
+      'Harassment',
+      'Inappropriate content',
+      'Impersonation',
+      'Other',
+    ];
+
+    String selectedReason = reasons.first;
+    final detailsController = TextEditingController();
+
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Report member'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: selectedReason,
+                items: reasons
+                    .map(
+                      (reason) =>
+                          DropdownMenuItem(value: reason, child: Text(reason)),
+                    )
+                    .toList(),
+                onChanged: (value) {
+                  if (value != null) {
+                    setDialogState(() => selectedReason = value);
+                  }
+                },
+                decoration: const InputDecoration(labelText: 'Reason'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: detailsController,
+                maxLength: 2000,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Additional details (optional)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _orange,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Submit report'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final details = detailsController.text.trim();
+    detailsController.dispose();
+
+    if (submitted != true) return;
+
+    try {
+      await _repository.reportMember(
+        anonymousId,
+        selectedReason,
+        details: details.isEmpty ? null : details,
+      );
+      _showMessage('Report submitted.');
+    } catch (e) {
+      _showMessage(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _refreshIncomingRequestCount() async {
+    try {
+      final requests = await _repository.fetchIncomingRequests();
+      if (mounted) {
+        setState(() => _incomingRequestCount = requests.length);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _openWorldNotificationSettings() async {
+    bool enabled = true;
+    String? mutedUntil;
+    bool mutedForever = false;
+    bool loading = true;
+    bool saving = false;
+    String? error;
+
+    try {
+      final settings = await _repository.fetchNotificationSettings();
+      enabled = settings['enabled'] != false;
+      mutedUntil = settings['mutedUntil']?.toString();
+      mutedForever = settings['mutedForever'] == true;
+      loading = false;
+    } catch (e) {
+      loading = false;
+      error = e.toString().replaceFirst('Exception: ', '');
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _worldNotificationsEnabled = enabled;
+      _worldNotificationsMutedUntil = mutedUntil;
+      _worldNotificationsMutedForever = mutedForever;
+    });
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          Future<void> save({bool? nextEnabled, String? duration}) async {
+            setSheetState(() {
+              saving = true;
+              error = null;
+            });
+            try {
+              final result = await _repository.updateNotificationSettings(
+                enabled: nextEnabled,
+                muteDuration: duration,
+              );
+              setSheetState(() {
+                enabled = result['enabled'] != false;
+                mutedUntil = result['mutedUntil']?.toString();
+                mutedForever = result['mutedForever'] == true;
+                saving = false;
+              });
+              if (mounted) {
+                setState(() {
+                  _worldNotificationsEnabled = enabled;
+                  _worldNotificationsMutedUntil = mutedUntil;
+                  _worldNotificationsMutedForever = mutedForever;
+                });
+              }
+            } catch (e) {
+              setSheetState(() {
+                saving = false;
+                error = e.toString().replaceFirst('Exception: ', '');
+              });
+            }
+          }
+
+          String muteStatus() {
+            if (mutedForever) return 'Muted forever';
+            if (mutedUntil != null) {
+              final date = DateTime.tryParse(mutedUntil!)?.toLocal();
+              if (date != null && date.isAfter(DateTime.now())) {
+                return 'Muted until ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(date))}';
+              }
+            }
+            return 'Notifications are not muted';
+          }
+
+          bool notificationsActive() {
+            if (!enabled || mutedForever) return false;
+            if (mutedUntil == null) return true;
+            final date = DateTime.tryParse(mutedUntil!);
+            return date == null || !date.isAfter(DateTime.now());
+          }
+
+          return SafeArea(
+            child: Material(
+              color: Colors.white,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(24),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+                child: loading
+                    ? const SizedBox(
+                        height: 150,
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.notifications_active_rounded,
+                                color: _orange,
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                'World Notifications',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const Spacer(),
+                              if (saving)
+                                const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Manage World alerts without leaving or disconnecting the chat.',
+                            style: TextStyle(fontSize: 12, color: Colors.grey),
+                          ),
+                          SwitchListTile.adaptive(
+                            contentPadding: EdgeInsets.zero,
+                            activeTrackColor: _orange,
+                            title: const Text(
+                              'World notifications',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            subtitle: Text(
+                              notificationsActive() ? 'Enabled' : 'Disabled',
+                            ),
+                            value: notificationsActive(),
+                            onChanged: saving
+                                ? null
+                                : (value) => save(
+                                    nextEnabled: value,
+                                    duration: value ? 'none' : null,
+                                  ),
+                          ),
+                          const Divider(),
+                          Text(
+                            muteStatus(),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final option in [
+                                ('5 minutes', '5m'),
+                                ('10 minutes', '10m'),
+                                ('1 hour', '1h'),
+                                ('Forever', 'forever'),
+                              ])
+                                OutlinedButton(
+                                  onPressed: saving || !notificationsActive()
+                                      ? null
+                                      : () => save(duration: option.$2),
+                                  child: Text(option.$1),
+                                ),
+                              OutlinedButton(
+                                onPressed: saving
+                                    ? null
+                                    : () => save(
+                                        nextEnabled: true,
+                                        duration: 'none',
+                                      ),
+                                child: const Text('Unmute'),
+                              ),
+                            ],
+                          ),
+                          if (!notificationsActive())
+                            const Padding(
+                              padding: EdgeInsets.only(top: 8),
+                              child: Text(
+                                'Turn notifications on to use timed mute.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey,
+                                ),
+                              ),
+                            ),
+                          if (error != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Text(
+                                error!,
+                                style: const TextStyle(color: Colors.red),
+                              ),
+                            ),
+                        ],
+                      ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openSharedProfiles() async {
+    try {
+      final shared = await _repository.fetchSharedProfiles();
+      if (!mounted) return;
+
+      await showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        builder: (sheetContext) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(sheetContext).height * 0.68,
+            child: Column(
+              children: [
+                const SizedBox(height: 12),
+                Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade300,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.people_alt_rounded,
+                        color: _orange,
+                        size: 25,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        'Shared profiles',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                  child: Text(
+                    'These are people who have mutually agreed to share their profiles with you.',
+                    style: GoogleFonts.plusJakartaSans(
+                      color: Colors.grey.shade600,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: shared.isEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(28),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(18),
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFFFFF0E8),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(
+                                    Icons.people_outline_rounded,
+                                    color: _orange,
+                                    size: 34,
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  'No shared profiles yet',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 7),
+                                Text(
+                                  'When someone accepts your profile request, their shared profile will appear here.',
+                                  textAlign: TextAlign.center,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    color: Colors.grey.shade600,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(18, 4, 18, 20),
+                          itemCount: shared.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(height: 10),
+                          itemBuilder: (context, index) {
+                            final item = shared[index];
+                            final profile = item['profile'] is Map
+                                ? Map<String, dynamic>.from(
+                                    item['profile'] as Map,
+                                  )
+                                : <String, dynamic>{};
+                            final anonymousId =
+                                item['anonymousId']?.toString() ?? '';
+                            final displayName =
+                                profile['displayName']?.toString() ??
+                                profile['name']?.toString() ??
+                                'World member';
+
+                            return Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF7F2),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: _orange.withValues(alpha: 0.13),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  const CircleAvatar(
+                                    backgroundColor: Color(0xFFFFE9DE),
+                                    child: Icon(
+                                      Icons.person_rounded,
+                                      color: _orange,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          anonymousId,
+                                          style: GoogleFonts.plusJakartaSans(
+                                            color: _orange,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          displayName,
+                                          style: GoogleFonts.plusJakartaSans(
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: anonymousId.isEmpty
+                                        ? null
+                                        : () {
+                                            Navigator.pop(sheetContext);
+                                            _openConsentedProfile(anonymousId);
+                                          },
+                                    child: const Text('View profile'),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      _showMessage(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _openRequests() async {
+    try {
+      final requests = await _repository.fetchIncomingRequests();
+      if (!mounted) return;
+
+      showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        builder: (sheetContext) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(context).height * 0.55,
+            child: requests.isEmpty
+                ? Center(
+                    child: Text(
+                      'No pending profile requests',
+                      style: GoogleFonts.plusJakartaSans(
+                        color: Colors.grey.shade600,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.all(18),
+                    children: [
+                      Text(
+                        'Profile requests',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      ...requests.map((request) {
+                        final anonymousId =
+                            request['anonymousId']?.toString() ?? '';
+                        final publicId =
+                            request['publicId']?.toString() ?? anonymousId;
+                        final requestId =
+                            request['requestId']?.toString() ?? '';
+
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(13),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFF7F2),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                publicId,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontWeight: FontWeight.w800,
+                                  color: _orange,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton(
+                                      onPressed: () async {
+                                        Navigator.pop(sheetContext);
+                                        await _handleProfileRequest(
+                                          requestId,
+                                          anonymousId,
+                                          'reject',
+                                        );
+                                      },
+                                      child: const Text('Reject'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: ElevatedButton(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: _orange,
+                                        foregroundColor: Colors.white,
+                                      ),
+                                      onPressed: () async {
+                                        Navigator.pop(sheetContext);
+                                        await _handleProfileRequest(
+                                          requestId,
+                                          anonymousId,
+                                          'accept',
+                                        );
+                                      },
+                                      child: const Text('Accept'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+          ),
+        ),
+      );
+    } catch (e) {
+      _showMessage(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _handleProfileRequest(
+    String requestId,
+    String anonymousId,
+    String action,
+  ) async {
+    try {
+      await _repository.respondToRequest(requestId, action);
+      if (!mounted) return;
+
+      if (action == 'reject') {
+        _showMessage('Profile request rejected.');
+        return;
+      }
+
+      _showMessage(
+        'Profile request accepted. Details remain private until mutual consent.',
+      );
+      await _refreshIncomingRequestCount();
+    } catch (e) {
+      _showMessage(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _showProfileRequestSentDialog() async {
+    if (!mounted) return;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                height: 64,
+                width: 64,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFFFF0E9),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.mark_email_read_rounded,
+                  color: Color(0xFFFF6A2A),
+                  size: 30,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                'Request sent!',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: const Color(0xFF242424),
+                ),
+              ),
+              const SizedBox(height: 9),
+              Text(
+                'Your profile request has been sent. Your identity stays private until the other person accepts.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 13,
+                  height: 1.5,
+                  color: Colors.black54,
+                ),
+              ),
+              const SizedBox(height: 22),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _orange,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: Text(
+                    'Got it',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF292929),
+      ),
+    );
+  }
+
+  String _timeLabel(DateTime time) {
+    final local = time.toLocal();
+    final hour = local.hour % 12 == 0 ? 12 : local.hour % 12;
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '$hour:$minute ${local.hour >= 12 ? 'PM' : 'AM'}';
+  }
+
+  @override
+  void dispose() {
+    _socket.disconnect();
+    _messageController.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFFFFBF8),
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        elevation: 0,
+        surfaceTintColor: Colors.white,
+        actionsPadding: const EdgeInsets.only(right: 8),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_rounded, color: Colors.black87),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Lovy World',
+              style: GoogleFonts.plusJakartaSans(
+                color: const Color(0xFF222222),
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+              ),
+            ),
+            Row(
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: _connected ? Colors.green : Colors.orange,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  _connected
+                      ? "Connected ($_onlineCount online)"
+                      : "Connecting...",
+                  style: GoogleFonts.plusJakartaSans(
+                    color: Colors.grey.shade600,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          PopupMenuButton<String>(
+            tooltip: 'World menu',
+            position: PopupMenuPosition.under,
+            offset: const Offset(0, 8),
+            constraints: const BoxConstraints(minWidth: 255),
+            color: Colors.white,
+            elevation: 12,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+            ),
+            icon: const Icon(Icons.menu_rounded, color: Color(0xFF252525)),
+            onSelected: (value) {
+              if (value == 'notifications') {
+                _openWorldNotificationSettings();
+              } else if (value == 'requests') {
+                _openRequests();
+              } else if (value == 'shared') {
+                _openSharedProfiles();
+              }
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem<String>(
+                value: 'notifications',
+                height: 72,
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.notifications_active_rounded,
+                    color: _orange,
+                  ),
+                  title: const Text('Notifications'),
+                  subtitle: Text(
+                    _worldNotificationsEffectivelyEnabled
+                        ? 'Currently on'
+                        : 'Currently off',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'requests',
+                height: 72,
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.person_search_rounded,
+                    color: _orange,
+                  ),
+                  title: const Text('Profile Requests'),
+                  subtitle: Text(
+                    _incomingRequestCount > 0
+                        ? '$_incomingRequestCount pending'
+                        : 'Manage requests',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                ),
+              ),
+              const PopupMenuItem<String>(
+                value: 'shared',
+                height: 68,
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.people_alt_rounded, color: _orange),
+                  title: Text('Shared Profiles'),
+                  subtitle: Text(
+                    'Mutually shared profiles',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                  trailing: Icon(Icons.chevron_right_rounded, size: 20),
+                ),
+              ),
+            ],
+          ),
+          if (!_connected)
+            IconButton(
+              tooltip: 'Reconnect',
+              onPressed: _initialize,
+              icon: const Icon(Icons.refresh_rounded),
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+            padding: const EdgeInsets.all(13),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF0E8),
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(color: const Color(0xFFFFE1D2)),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.visibility_off_rounded,
+                  color: _orange,
+                  size: 22,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'You are anonymous here. Your real profile stays private unless both people agree to reveal it.',
+                    style: GoogleFonts.plusJakartaSans(
+                      color: const Color(0xFF75412B),
+                      fontSize: 11.5,
+                      height: 1.4,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator(color: _orange))
+                : _error != null && _messages.isEmpty
+                ? _buildError()
+                : _messages.isEmpty
+                ? _buildEmpty()
+                : ListView.builder(
+                    controller: _scrollController,
+                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+                    itemCount: _messages.length,
+                    itemBuilder: (context, index) =>
+                        _buildMessage(_messages[index]),
+                  ),
+          ),
+          _buildComposer(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMessage(WorldMessage message) {
+    final hints = <String>[
+      if (message.ageRange.isNotEmpty) message.ageRange,
+      if (message.gender != null && message.gender!.isNotEmpty) message.gender!,
+      if (message.countryCode != null && message.countryCode!.isNotEmpty)
+        message.countryCode!,
+    ];
+
+    final profile = message.isConsented ? message.profile : null;
+    final displayName =
+        profile?['displayName']?.toString() ??
+        (message.publicId.isNotEmpty ? message.publicId : message.anonymousId);
+    final photos = profile?['photos'];
+    final firstPhoto = photos is List && photos.isNotEmpty
+        ? photos.first
+        : null;
+    final photoUrl = firstPhoto is Map
+        ? firstPhoto['url']?.toString()
+        : firstPhoto?.toString();
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 35,
+            height: 35,
+            decoration: const BoxDecoration(
+              color: Color(0xFFFFE9DE),
+              shape: BoxShape.circle,
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: photoUrl != null && photoUrl.isNotEmpty
+                ? Image.network(
+                    photoUrl,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => const Icon(
+                      Icons.person_outline_rounded,
+                      color: _orange,
+                      size: 20,
+                    ),
+                  )
+                : const Icon(
+                    Icons.person_outline_rounded,
+                    color: _orange,
+                    size: 20,
+                  ),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 7,
+                  children: [
+                    GestureDetector(
+                      onTap: () => message.isConsented
+                          ? _openConsentedProfile(message.anonymousId)
+                          : _requestProfile(message.anonymousId),
+                      child: Text(
+                        displayName,
+                        style: GoogleFonts.plusJakartaSans(
+                          color: _orange,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    PopupMenuButton<String>(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      iconSize: 18,
+                      icon: Icon(Icons.more_horiz, color: Colors.grey.shade500),
+                      onSelected: (value) {
+                        if (value == 'report') {
+                          _reportMember(message.anonymousId);
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: 'report',
+                          child: Text('Report member'),
+                        ),
+                      ],
+                    ),
+                    if (hints.isNotEmpty)
+                      Text(
+                        hints.join(' ┬╖ '),
+                        style: GoogleFonts.plusJakartaSans(
+                          color: Colors.grey.shade500,
+                          fontSize: 10,
+                        ),
+                      ),
+                    Text(
+                      _timeLabel(message.createdAt),
+                      style: GoogleFonts.plusJakartaSans(
+                        color: Colors.grey.shade400,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(4).copyWith(
+                      topRight: const Radius.circular(15),
+                      bottomLeft: const Radius.circular(15),
+                      bottomRight: const Radius.circular(15),
+                    ),
+                    border: Border.all(color: const Color(0xFFF1EAE5)),
+                  ),
+                  child: Text(
+                    message.content,
+                    style: GoogleFonts.plusJakartaSans(
+                      color: const Color(0xFF292929),
+                      fontSize: 13,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmpty() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(30),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.public_rounded, color: _orange, size: 48),
+            const SizedBox(height: 12),
+            Text(
+              'The world is waiting',
+              style: GoogleFonts.plusJakartaSans(
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Start a conversation with everyone in the room.',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.plusJakartaSans(
+                color: Colors.grey.shade600,
+                fontSize: 13,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildError() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.info_outline_rounded, color: _orange, size: 42),
+            const SizedBox(height: 12),
+            Text(
+              _error!,
+              textAlign: TextAlign.center,
+              style: GoogleFonts.plusJakartaSans(fontSize: 13),
+            ),
+            const SizedBox(height: 14),
+            ElevatedButton(
+              onPressed: _initialize,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _orange,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Try again'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildComposer() {
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        12,
+        10,
+        12,
+        10 + MediaQuery.paddingOf(context).bottom,
+      ),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border(
+          top: BorderSide(color: Colors.black.withValues(alpha: 0.06)),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _messageController,
+              minLines: 1,
+              maxLines: 4,
+              maxLength: 500,
+              textCapitalization: TextCapitalization.sentences,
+              onSubmitted: (_) => _sendMessage(),
+              decoration: InputDecoration(
+                counterText: '',
+                hintText: 'Message the world...',
+                hintStyle: GoogleFonts.plusJakartaSans(
+                  color: Colors.grey.shade500,
+                  fontSize: 13,
+                ),
+                filled: true,
+                fillColor: const Color(0xFFFFF7F2),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 15,
+                  vertical: 12,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(22),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 9),
+          Material(
+            color: _orange,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: _sending ? null : _sendMessage,
+              child: SizedBox(
+                width: 46,
+                height: 46,
+                child: _sending
+                    ? const Padding(
+                        padding: EdgeInsets.all(13),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(
+                        Icons.send_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

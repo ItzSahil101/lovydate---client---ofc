@@ -10,6 +10,10 @@ import 'package:record/record.dart';
 import 'package:video_player/video_player.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_config.dart';
+import '../../../stories/data/stories_repository.dart';
+import '../../../stories/models/story.dart';
+import '../../../stories/presentation/screens/story_viewer_screen.dart';
+import '../../../stories/presentation/widgets/animated_story_ring.dart';
 import '../../../../core/services/app_events.dart';
 import '../../../../core/services/notification_service.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -22,6 +26,12 @@ import '../../models/chat_message.dart';
 import '../widgets/chat_image_viewer.dart';
 import '../widgets/slide_to_reply.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+
+Map<String, String> get _chatMediaHeaders {
+  final token = ApiClient().accessToken;
+  if (token == null || token.isEmpty) return const {};
+  return {'Authorization': 'Bearer $token'};
+}
 
 class ChatConversationScreen extends StatefulWidget {
   final ChatConversation conversation;
@@ -61,11 +71,13 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
   bool _isRecording = false;
   Duration _recordingDuration = Duration.zero;
   Timer? _recordingTimer;
-  // Polling timer – polls every 4 s while screen is open
+  // Poll for new messages every four seconds.
   Timer? _pollTimer;
   StreamSubscription<AppEvent>? _eventSubscription;
   String _currentUserId = '';
   late ChatConversation _convo;
+  final StoriesRepository _storiesRepo = StoriesRepository();
+  List<StoryUser> _storyUsers = [];
   int _pollCount = 0;
 
   @override
@@ -75,6 +87,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     _profileRepo = widget.profileRepository ?? ProfileRepository();
     _convo = widget.conversation;
     _currentUserId = ApiClient().currentUserId ?? '';
+    _loadPartnerStories();
     NotificationService.instance.setActiveConversation(_convo.id);
     _eventSubscription = AppEvents.stream.listen((event) {
       if (event == AppEvent.conversationsChanged && mounted) {
@@ -112,7 +125,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     super.dispose();
   }
 
-  // ── Full load (shows spinner) ──────────────────────────────────────────────
+  // Load messages and show the initial loading state.
   Future<void> _loadMessages({bool initial = false}) async {
     setState(() {
       _isLoading = initial;
@@ -206,7 +219,6 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     });
   }
 
-  // ── Text message ──────────────────────────────────────────────────────────
   Future<void> _handleSendMessage() async {
     final text = _textController.text.trim();
     if (!_convo.isMatched || text.isEmpty || _isSending) return;
@@ -260,7 +272,6 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     }
   }
 
-  // ── Media pick & send ─────────────────────────────────────────────────────
   Future<void> _pickAndSendMedia() async {
     if (!_convo.isMatched) return;
     showModalBottomSheet(
@@ -312,7 +323,6 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     }
   }
 
-  // ── Voice recording ───────────────────────────────────────────────────────
   Future<void> _toggleVoiceRecording() async {
     if (!_convo.isMatched) return;
     if (_isRecording) {
@@ -388,7 +398,6 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     });
   }
 
-  // ── Upload helper ─────────────────────────────────────────────────────────
   Future<void> _uploadAndSendFile(XFile file, {Duration? duration}) async {
     if (!_convo.isMatched) return;
     final reply = _replyingTo;
@@ -619,6 +628,39 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     );
   }
 
+  bool get _hasPartnerStory => _storyUsers.any(
+    (user) => user.userId == _convo.partnerUserId && user.stories.isNotEmpty,
+  );
+
+  Future<void> _loadPartnerStories() async {
+    try {
+      final users = await _storiesRepo.fetchStories();
+      if (mounted) setState(() => _storyUsers = users);
+    } catch (_) {
+      // Chat remains available if stories cannot be loaded.
+    }
+  }
+
+  Future<void> _openPartnerStories() async {
+    final index = _storyUsers.indexWhere(
+      (user) => user.userId == _convo.partnerUserId && user.stories.isNotEmpty,
+    );
+    if (index < 0) return;
+
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => StoryViewerScreen(
+          storyUsers: _storyUsers,
+          initialUserIndex: index,
+          currentUserId: _currentUserId,
+          repository: _storiesRepo,
+        ),
+      ),
+    );
+    if (mounted) _loadPartnerStories();
+  }
+
   Widget _buildAvatarImage(String url) {
     final resolvedUrl = ApiConfig.resolveImageUrl(url);
 
@@ -632,6 +674,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     if (resolvedUrl.isEmpty) return placeholder();
 
     return CachedNetworkImage(
+      httpHeaders: _chatMediaHeaders,
       imageUrl: resolvedUrl,
       fit: BoxFit.cover,
       memCacheWidth: 120,
@@ -664,19 +707,28 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
             children: [
               Stack(
                 children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        colors: [Color(0xFFFF7A28), Color(0xFFFF4124)],
-                      ),
-                    ),
-                    padding: const EdgeInsets.all(1.5),
-                    child: ClipOval(
-                      child: _buildAvatarImage(_convo.partnerPhotoUrl),
-                    ),
+                  GestureDetector(
+                    onTap: _hasPartnerStory ? _openPartnerStories : null,
+                    child: _hasPartnerStory
+                        ? AnimatedStoryRing(
+                            size: 40,
+                            padding: 2.5,
+                            child: _buildAvatarImage(_convo.partnerPhotoUrl),
+                          )
+                        : Container(
+                            width: 40,
+                            height: 40,
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: LinearGradient(
+                                colors: [Color(0xFFFF7A28), Color(0xFFFF4124)],
+                              ),
+                            ),
+                            padding: const EdgeInsets.all(1.5),
+                            child: ClipOval(
+                              child: _buildAvatarImage(_convo.partnerPhotoUrl),
+                            ),
+                          ),
                   ),
                   Positioned(
                     bottom: 0,
@@ -856,7 +908,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            'Say hello to ${_convo.partnerName}! 👋',
+                            'Say hello to ${_convo.partnerName}!',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 15,
                               fontWeight: FontWeight.w700,
@@ -1148,7 +1200,10 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
   void _openImage(ChatMessage msg) {
     final ImageProvider provider = msg.id.startsWith('temp_') && !kIsWeb
         ? FileImage(File(msg.mediaUrl))
-        : CachedNetworkImageProvider(ApiConfig.resolveImageUrl(msg.mediaUrl));
+        : CachedNetworkImageProvider(
+            ApiConfig.resolveImageUrl(msg.mediaUrl),
+            headers: _chatMediaHeaders,
+          );
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ChatImageViewer(
@@ -1434,6 +1489,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                     )
                   else if (resolvedNetworkUrl.isNotEmpty)
                     CachedNetworkImage(
+                      httpHeaders: _chatMediaHeaders,
                       imageUrl: resolvedNetworkUrl,
                       fit: BoxFit.cover,
                       memCacheWidth: 720,
@@ -1493,7 +1549,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
             ),
             const SizedBox(width: 10),
             Text(
-              'Uploading media…',
+              'Uploading media...',
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
@@ -1553,8 +1609,6 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       ),
     ),
   );
-
-  // ── Input bar ─────────────────────────────────────────────────────────────
   Widget _buildInputBar() {
     if (!_convo.isMatched) {
       return Container(
@@ -1650,7 +1704,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                       color: const Color(0xFF1E1E1E),
                     ),
                     decoration: InputDecoration(
-                      hintText: 'Type a message…',
+                      hintText: 'Type a message',
                       hintStyle: GoogleFonts.plusJakartaSans(
                         color: const Color(0xFF8E8E93),
                         fontSize: 14,
@@ -1694,8 +1748,6 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     );
   }
 }
-
-// ── Audio bubble ─────────────────────────────────────────────────────────────
 
 class _AudioMessageBubble extends StatefulWidget {
   final String url;
@@ -1811,7 +1863,9 @@ class _AudioMessageBubbleState extends State<_AudioMessageBubble> {
                 await _player.resume();
                 await _player.setPlaybackRate(_playbackRate);
               } else {
-                await _player.play(UrlSource(widget.url));
+                final response = await ApiClient().getBytes(widget.url);
+                if (!response.isSuccess || response.data == null) return;
+                await _player.play(BytesSource(response.data!));
                 await _player.setPlaybackRate(_playbackRate);
               }
             },
@@ -1938,8 +1992,6 @@ class _AudioMessageBubbleState extends State<_AudioMessageBubble> {
   }
 }
 
-// ── Video bubble ─────────────────────────────────────────────────────────────
-
 class _VideoMessageBubble extends StatefulWidget {
   final String url;
   const _VideoMessageBubble({required this.url});
@@ -1950,24 +2002,43 @@ class _VideoMessageBubble extends StatefulWidget {
 
 class _VideoMessageBubbleState extends State<_VideoMessageBubble> {
   late final VideoPlayerController _controller;
+  bool _controllerCreated = false;
   bool _failed = false;
 
   @override
   void initState() {
     super.initState();
-    _controller = VideoPlayerController.networkUrl(Uri.parse(widget.url))
-      ..initialize()
-          .then((_) {
-            if (mounted) setState(() {});
-          })
-          .catchError((_) {
-            if (mounted) setState(() => _failed = true);
-          });
+    _loadVideo();
+  }
+
+  Future<void> _loadVideo() async {
+    try {
+      final response = await ApiClient().getBytes(widget.url);
+      if (!response.isSuccess || response.data == null) {
+        throw Exception(response.errorMessage ?? 'Video download failed');
+      }
+
+      final directory = await getTemporaryDirectory();
+      final file = File(
+        '${directory.path}/chat_video_${widget.url.hashCode}.mp4',
+      );
+      await file.writeAsBytes(response.data!, flush: true);
+
+      if (!mounted) return;
+
+      _controller = VideoPlayerController.file(file);
+      _controllerCreated = true;
+      await _controller.initialize();
+
+      if (mounted) setState(() {});
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    if (_controllerCreated) _controller.dispose();
     super.dispose();
   }
 
@@ -1980,7 +2051,7 @@ class _VideoMessageBubbleState extends State<_VideoMessageBubble> {
         child: Center(child: Icon(Icons.videocam_off_outlined)),
       );
     }
-    if (!_controller.value.isInitialized) {
+    if (!_controllerCreated || !_controller.value.isInitialized) {
       return const SizedBox(
         width: 230,
         height: 150,

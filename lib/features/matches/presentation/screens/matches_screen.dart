@@ -1,7 +1,12 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/network/api_config.dart';
+import '../../../../core/network/api_client.dart';
+import '../../../stories/data/stories_repository.dart';
+import '../../../stories/models/story.dart';
+import '../../../stories/presentation/screens/story_viewer_screen.dart';
+import '../../../stories/presentation/widgets/animated_story_ring.dart';
 import '../../../../core/services/app_events.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -38,6 +43,8 @@ class _MatchesScreenState extends State<MatchesScreen> {
   late final ProfileRepository _profileRepo;
   bool _isLoading = true;
   MatchesSummary _summary = const MatchesSummary();
+  final StoriesRepository _storiesRepo = StoriesRepository();
+  List<StoryUser> _storyUsers = [];
   StreamSubscription<AppEvent>? _eventSubscription;
 
   @override
@@ -84,6 +91,40 @@ class _MatchesScreenState extends State<MatchesScreen> {
       _isLoading = false;
       _summary = summary;
     });
+  }
+
+  Future<void> _loadStories() async {
+    try {
+      final stories = await _storiesRepo.fetchStories();
+      if (!mounted) return;
+      setState(() => _storyUsers = stories);
+    } catch (e) {
+      debugPrint('MATCHES STORIES LOAD ERROR: $e');
+    }
+  }
+
+  Future<void> _openCandidateAvatar(MatchCandidate candidate) async {
+    final index = _storyUsers.indexWhere(
+      (user) => user.userId == candidate.userId && user.stories.isNotEmpty,
+    );
+
+    if (index < 0) {
+      _openCandidateProfile(candidate);
+      return;
+    }
+
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => StoryViewerScreen(
+          storyUsers: _storyUsers,
+          initialUserIndex: index,
+          currentUserId: ApiClient().currentUserId ?? '',
+          repository: _storiesRepo,
+        ),
+      ),
+    );
+
+    if (mounted) await _loadStories();
   }
 
   bool get _isCompletelyEmpty {
@@ -593,37 +634,48 @@ class _MatchesScreenState extends State<MatchesScreen> {
 
   Widget _buildCircularFriendItem(MatchCandidate candidate) {
     final locationText = candidate.city.isNotEmpty ? candidate.city : '';
+    final hasStory = _storyUsers.any(
+      (user) => user.userId == candidate.userId && user.stories.isNotEmpty,
+    );
 
     return SizedBox(
       width: 76,
       child: Column(
         children: [
           GestureDetector(
-            onTap: () => _openCandidateProfile(candidate),
+            onTap: () => _openCandidateAvatar(candidate),
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                Container(
-                  width: 72,
-                  height: 72,
-                  padding: const EdgeInsets.all(2.5),
-                  decoration: const BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      colors: [Color(0xFFFF7A28), Color(0xFFFF4124)],
-                    ),
-                  ),
-                  child: Container(
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white,
-                    ),
-                    padding: const EdgeInsets.all(1.5),
-                    child: ClipOval(
-                      child: _buildImageWidget(candidate.photoUrl),
-                    ),
-                  ),
-                ),
+                hasStory
+                    ? AnimatedStoryRing(
+                        size: 72,
+                        padding: 3,
+                        child: ClipOval(
+                          child: _buildImageWidget(candidate.photoUrl),
+                        ),
+                      )
+                    : Container(
+                        width: 72,
+                        height: 72,
+                        padding: const EdgeInsets.all(2.5),
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            colors: [Color(0xFFFF7A28), Color(0xFFFF4124)],
+                          ),
+                        ),
+                        child: Container(
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.white,
+                          ),
+                          padding: const EdgeInsets.all(1.5),
+                          child: ClipOval(
+                            child: _buildImageWidget(candidate.photoUrl),
+                          ),
+                        ),
+                      ),
                 Positioned(
                   bottom: 2,
                   right: 2,

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_config.dart';
+import '../../../world/data/world_socket_service.dart';
 import '../../../../core/services/location_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -20,6 +21,9 @@ import '../../../compatibility/data/compatibility_repository.dart';
 import '../../../compatibility/presentation/screens/compatibility_questionnaire_screen.dart';
 import 'blocked_accounts_screen.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import '../../../stories/data/stories_repository.dart';
+import '../../../stories/models/story.dart';
+import '../../../stories/presentation/screens/story_viewer_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   final ProfileRepository? profileRepository;
@@ -39,14 +43,16 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   late final ProfileRepository _profileRepo;
+  final StoriesRepository _storiesRepo = StoriesRepository();
+  List<StoryUser> _storyUsers = [];
   final ImagePicker _picker = ImagePicker();
   UserProfile _profile = const UserProfile(id: '', displayName: '', age: 0);
   bool _isLoading = true;
   bool _isUploadingPhoto = false;
   bool _isCompatibilityComplete = false;
   bool _isCompatibilityLoading = true;
-  final CompatibilityRepository _compatibilityRepository = CompatibilityRepository();
-
+  final CompatibilityRepository _compatibilityRepository =
+      CompatibilityRepository();
 
   @override
   void initState() {
@@ -54,6 +60,44 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _profileRepo = widget.profileRepository ?? ProfileRepository();
     _loadProfile();
     _loadCompatibilityStatus();
+    _loadProfileStories();
+  }
+
+  StoryUser? get _myStoryUser {
+    final userId = _profile.userId;
+    for (final user in _storyUsers) {
+      if (user.userId == userId) return user;
+    }
+    return null;
+  }
+
+  Future<void> _loadProfileStories() async {
+    try {
+      final users = await _storiesRepo.fetchStories();
+      if (!mounted) return;
+      setState(() => _storyUsers = users);
+    } catch (_) {}
+  }
+
+  Future<void> _openMyStory() async {
+    final users = _storyUsers;
+    final userId = _profile.userId.isNotEmpty
+        ? _profile.userId
+        : ApiClient().currentUserId ?? '';
+    final index = users.indexWhere((user) => user.userId == userId);
+    if (index < 0 || userId.isEmpty) return;
+
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => StoryViewerScreen(
+          storyUsers: users,
+          initialUserIndex: index,
+          currentUserId: userId,
+          repository: _storiesRepo,
+        ),
+      ),
+    );
+    if (mounted) await _loadProfileStories();
   }
 
   Future<void> _loadProfile() async {
@@ -141,9 +185,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  isComplete
-                      ? 'Your Preferences Are Set!'
-                      : 'Get to Know Me',
+                  isComplete ? 'Your Preferences Are Set!' : 'Get to Know Me',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
@@ -184,6 +226,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
     );
   }
+
   Future<void> _pickAndAddPhoto(ImageSource source) async {
     if (_profile.photos.length >= 6) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -718,7 +761,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               });
                               if (mounted) {
                                 _loadProfile();
-    _loadCompatibilityStatus();
+                                _loadCompatibilityStatus();
+                                _loadProfileStories();
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(
                                     content: Text(
@@ -1216,7 +1260,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
                         await _profileRepo.updateMyProfile(patch);
                         _loadProfile();
-    _loadCompatibilityStatus();
+                        _loadCompatibilityStatus();
+                        _loadProfileStories();
                       },
                     ),
                     const SizedBox(height: AppSpacing.md),
@@ -1598,6 +1643,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               ElevatedButton(
                                 onPressed: () async {
                                   Navigator.of(ctx).pop();
+                                  WorldSocketService().disconnect();
                                   final switched = await ApiClient()
                                       .switchAccount(account);
                                   if (!mounted) return;
@@ -2308,7 +2354,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           ),
                         );
                         _loadProfile();
-    _loadCompatibilityStatus();
+                        _loadCompatibilityStatus();
+                        _loadProfileStories();
                       },
                     ),
                     ListTile(
@@ -2358,12 +2405,49 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   backgroundColor: Colors.red,
                                 ),
                                 onPressed: () async {
-                                  Navigator.of(dCtx).pop();
-                                  Navigator.of(ctx).pop();
-                                  final nav = Navigator.of(context);
+                                  final messenger = ScaffoldMessenger.of(
+                                    context,
+                                  );
+                                  final dialogNavigator = Navigator.of(dCtx);
+                                  final parentNavigator = Navigator.of(ctx);
+                                  final appNavigator = Navigator.of(context);
+                                  final userId = _profile.id;
+
+                                  if (userId.isEmpty) {
+                                    messenger.showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Unable to identify your account. Please try again.',
+                                        ),
+                                      ),
+                                    );
+                                    return;
+                                  }
+
+                                  final response = await ApiClient().delete(
+                                    '/profiles/me',
+                                  );
+                                  if (!mounted) return;
+
+                                  if (!response.isSuccess) {
+                                    messenger.showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          response.errorMessage ??
+                                              'Account deletion failed. Please try again.',
+                                        ),
+                                      ),
+                                    );
+                                    return;
+                                  }
+
+                                  await ApiClient().removeSavedAccount(userId);
                                   await ApiClient().clearTokens();
                                   if (!mounted) return;
-                                  nav.pushNamedAndRemoveUntil(
+
+                                  dialogNavigator.pop();
+                                  parentNavigator.pop();
+                                  appNavigator.pushNamedAndRemoveUntil(
                                     AuthRoutes.welcome,
                                     (route) => false,
                                   );
@@ -2709,7 +2793,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 clipBehavior: Clip.none,
                 children: [
                   GestureDetector(
-                    onTap: avatarUrl.isNotEmpty
+                    onTap: _myStoryUser != null
+                        ? _openMyStory
+                        : avatarUrl.isNotEmpty
                         ? () => ImageViewerScreen.show(
                             context,
                             images: _profile.photos,
@@ -2720,9 +2806,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: Container(
                       width: 88,
                       height: 88,
+                      padding: const EdgeInsets.all(3),
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 3),
+                        gradient: _myStoryUser != null
+                            ? const LinearGradient(
+                                colors: [
+                                  Color(0xFFFF6338),
+                                  Color(0xFFFFB15C),
+                                  Color(0xFFE1306C),
+                                ],
+                              )
+                            : null,
+                        color: _myStoryUser == null ? Colors.white : null,
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withValues(alpha: 0.1),
@@ -2790,14 +2886,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ],
                       ],
                     ),
+                    if (_profile.age > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.cake_outlined,
+                              color: Color(0xFFFF6A2A),
+                              size: 15,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              '${_profile.age} years old',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF6B6B6B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     Builder(
                       builder: (context) {
                         final parts = <String>[];
                         if (_profile.city.isNotEmpty) {
                           parts.add(_profile.city);
-                        }
-                        if (_profile.age > 0) {
-                          parts.add('${_profile.age}');
                         }
                         if (_profile.genderFormatted.isNotEmpty) {
                           parts.add(_profile.genderFormatted);
@@ -2816,7 +2931,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               const SizedBox(width: 3),
                               Flexible(
                                 child: Text(
-                                  parts.join(' • '),
+                                  parts.join('.'),
                                   style: GoogleFonts.plusJakartaSans(
                                     fontSize: 13.5,
                                     fontWeight: FontWeight.w600,
@@ -3676,4 +3791,3 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 }
-

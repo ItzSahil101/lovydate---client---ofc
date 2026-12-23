@@ -2,13 +2,20 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/network/api_config.dart';
+import '../../../../core/network/api_client.dart';
+import '../../../stories/data/stories_repository.dart';
+import '../../../stories/models/story.dart';
+import '../../../stories/presentation/screens/story_viewer_screen.dart';
+import '../../../stories/presentation/widgets/animated_story_ring.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/services/app_events.dart';
+import '../../../../core/services/world_unread_service.dart';
 import '../../../auth/auth_routes.dart';
 import '../../data/chat_repository.dart';
 import '../../models/chat_conversation.dart';
 import 'chat_conversation_screen.dart';
+import '../../../world/presentation/screens/world_screen.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
 class ChatListScreen extends StatefulWidget {
@@ -33,6 +40,8 @@ class _ChatListScreenState extends State<ChatListScreen>
     with WidgetsBindingObserver {
   late final ChatRepository _chatRepo;
   List<ChatConversation> _conversations = [];
+  final StoriesRepository _storiesRepo = StoriesRepository();
+  List<StoryUser> _storyUsers = [];
   bool _isLoading = true;
   String _searchQuery = '';
   StreamSubscription<AppEvent>? _eventSubscription;
@@ -48,6 +57,7 @@ class _ChatListScreenState extends State<ChatListScreen>
 
     if (widget.isActive) {
       _loadConversations();
+      _loadStories();
       _startRefreshTimer();
     }
 
@@ -76,6 +86,7 @@ class _ChatListScreenState extends State<ChatListScreen>
 
     if (!oldWidget.isActive && widget.isActive) {
       _loadConversations(showLoader: false);
+      _loadStories();
       _startRefreshTimer();
     } else if (oldWidget.isActive && !widget.isActive) {
       _refreshTimer?.cancel();
@@ -120,6 +131,37 @@ class _ChatListScreenState extends State<ChatListScreen>
     } finally {
       _isFetching = false;
     }
+  }
+
+  Future<void> _loadStories() async {
+    try {
+      final stories = await _storiesRepo.fetchStories();
+      if (!mounted) return;
+      setState(() => _storyUsers = stories);
+    } catch (e) {
+      debugPrint('CHAT STORIES LOAD ERROR: $e');
+    }
+  }
+
+  Future<void> _openPartnerStories(ChatConversation convo) async {
+    final index = _storyUsers.indexWhere(
+      (user) => user.userId == convo.partnerUserId && user.stories.isNotEmpty,
+    );
+
+    if (index < 0) return;
+
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => StoryViewerScreen(
+          storyUsers: _storyUsers,
+          initialUserIndex: index,
+          currentUserId: ApiClient().currentUserId ?? '',
+          repository: _storiesRepo,
+        ),
+      ),
+    );
+
+    if (mounted) await _loadStories();
   }
 
   Widget _buildAvatarImage(String url) {
@@ -203,6 +245,7 @@ class _ChatListScreenState extends State<ChatListScreen>
                 ),
               ),
             ),
+            _buildWorldEntryCard(),
             Expanded(
               child: _isLoading
                   ? const Center(
@@ -237,6 +280,79 @@ class _ChatListScreenState extends State<ChatListScreen>
             ),
             if (!widget.isEmbedded) _buildBottomNav(),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWorldEntryCard() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+      child: Material(
+        color: const Color(0xFFFFF1E9),
+        borderRadius: BorderRadius.circular(17),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(17),
+          onTap: () {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const WorldScreen()),
+            );
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(17),
+              border: Border.all(color: const Color(0xFFFFE0D0)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 43,
+                  height: 43,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFFF6A2A),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.public_rounded,
+                    color: Colors.white,
+                    size: 23,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Lovy World',
+                        style: GoogleFonts.plusJakartaSans(
+                          color: AppColors.lovyText,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'One world. One chat. Stay anonymous.',
+                        style: GoogleFonts.plusJakartaSans(
+                          color: AppColors.lovyMuted,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const WorldUnreadBadge(),
+                const SizedBox(width: 8),
+                const Icon(
+                  Icons.arrow_forward_ios_rounded,
+                  color: Color(0xFFFF6A2A),
+                  size: 16,
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -310,26 +426,49 @@ class _ChatListScreenState extends State<ChatListScreen>
           children: [
             Stack(
               children: [
-                Container(
-                  width: 54,
-                  height: 54,
-                  padding: const EdgeInsets.all(2),
-                  decoration: const BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      colors: [Color(0xFFFF7A28), Color(0xFFFF4124)],
-                    ),
-                  ),
-                  child: Container(
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white,
-                    ),
-                    padding: const EdgeInsets.all(1.5),
-                    child: ClipOval(
-                      child: _buildAvatarImage(convo.partnerPhotoUrl),
-                    ),
-                  ),
+                GestureDetector(
+                  onTap:
+                      _storyUsers.any(
+                        (user) =>
+                            user.userId == convo.partnerUserId &&
+                            user.stories.isNotEmpty,
+                      )
+                      ? () => _openPartnerStories(convo)
+                      : null,
+                  child:
+                      _storyUsers.any(
+                        (user) =>
+                            user.userId == convo.partnerUserId &&
+                            user.stories.isNotEmpty,
+                      )
+                      ? AnimatedStoryRing(
+                          size: 54,
+                          padding: 3,
+                          child: ClipOval(
+                            child: _buildAvatarImage(convo.partnerPhotoUrl),
+                          ),
+                        )
+                      : Container(
+                          width: 54,
+                          height: 54,
+                          padding: const EdgeInsets.all(2),
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              colors: [Color(0xFFFF7A28), Color(0xFFFF4124)],
+                            ),
+                          ),
+                          child: Container(
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Colors.white,
+                            ),
+                            padding: const EdgeInsets.all(1.5),
+                            child: ClipOval(
+                              child: _buildAvatarImage(convo.partnerPhotoUrl),
+                            ),
+                          ),
+                        ),
                 ),
                 Positioned(
                   bottom: 2,

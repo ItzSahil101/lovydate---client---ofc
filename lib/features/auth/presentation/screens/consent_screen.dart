@@ -88,7 +88,7 @@ class _ConsentScreenState extends State<ConsentScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Spacer(flex: 2),
+                      const SizedBox(height: 16),
 
                       Center(
                         child: Container(
@@ -253,7 +253,7 @@ class _ConsentScreenState extends State<ConsentScreen> {
                         ),
                       ),
 
-                      const Spacer(flex: 1),
+                      const SizedBox(height: 16),
                     ],
                   ),
                 ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/services/app_events.dart';
+import '../../../../core/services/world_unread_service.dart';
 import '../../../chat/presentation/screens/chat_list_screen.dart';
 import '../../../discover/presentation/screens/discover_screen.dart';
 import '../../../feed/presentation/screens/feed_screen.dart';
@@ -24,6 +25,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   void initState() {
     super.initState();
     _currentIndex = widget.initialIndex.clamp(0, 4);
+    WorldUnreadService.instance.initialize();
   }
 
   void _onTabSelected(int index) {
@@ -152,10 +154,21 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                   scale: isSelected ? 1.08 : 1.0,
                   duration: const Duration(milliseconds: 200),
                   curve: Curves.easeOutCubic,
-                  child: Icon(
-                    isSelected ? filledIcon : outlineIcon,
-                    color: color,
-                    size: 24,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(
+                        isSelected ? filledIcon : outlineIcon,
+                        color: color,
+                        size: 24,
+                      ),
+                      if (index == 2)
+                        const Positioned(
+                          right: -10,
+                          top: -7,
+                          child: WorldUnreadBadge(compact: true),
+                        ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 3),

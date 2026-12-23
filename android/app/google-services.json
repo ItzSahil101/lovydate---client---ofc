@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "189098906060-29g53rphvhgi750h54qiqm52emoi8irf.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "lovydate.app",
+            "certificate_hash": "d8844fa36fc7ea72727cee4ec74193305fa61796"
+          }
+        },
+        {
           "client_id": "189098906060-2ofi9om1loj34mrit8p7fekn2fkr6pqs.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
@@ -35,6 +43,14 @@
           "android_info": {
             "package_name": "lovydate.app",
             "certificate_hash": "9f1ce6a4aae0cbed49e3f922bc364c370e40c9b9"
+          }
+        },
+        {
+          "client_id": "189098906060-vokno2om2fkv3qnnmnubkgktgjl0vdda.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "lovydate.app",
+            "certificate_hash": "1660797e3272ed59dd7a07f57f90d28271328eba"
           }
         },
         {

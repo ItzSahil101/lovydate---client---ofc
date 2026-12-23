@@ -110,7 +110,7 @@ class ApiClient {
       } catch (_) {}
     }
 
-    // No host responded – fall back to the primary production URL so all
+    // No host responded - fall back to the primary production URL so all
     // subsequent requests still go somewhere (they may fail gracefully with
     // network errors instead of crashing on a null baseUrl).
     ApiConfig.setBaseUrl(ApiConfig.candidateUrls.first);
@@ -411,6 +411,53 @@ class ApiClient {
     }
   }
 
+  Future<ApiResponse<Uint8List>> getBytes(
+    String path, {
+    bool retryOn401 = true,
+  }) async {
+    if (!_hasDiscoveredHost) await discoverActiveHost();
+
+    try {
+      final parsedUri = Uri.parse(path);
+      final baseUri = Uri.parse(ApiConfig.baseUrl);
+      final uri = parsedUri.hasScheme
+          ? parsedUri
+          : Uri.parse('${ApiConfig.baseUrl}$path');
+
+      if (uri.origin != baseUri.origin) {
+        return ApiResponse(
+          isSuccess: false,
+          errorMessage: 'Media URL host is not trusted',
+        );
+      }
+
+      final response = await _client
+          .get(uri, headers: _headers())
+          .timeout(ApiConfig.timeout);
+
+      if (response.statusCode == 401 && retryOn401) {
+        final refreshed = await _tryRefreshToken();
+        if (refreshed) {
+          return await getBytes(path, retryOn401: false);
+        }
+      }
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return ApiResponse(isSuccess: true, data: response.bodyBytes);
+      }
+
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: 'Media request failed: ${response.statusCode}',
+      );
+    } catch (e) {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: 'Media loading error: $e',
+      );
+    }
+  }
+
   Future<ApiResponse<dynamic>> post(
     String path, {
     dynamic body,
@@ -456,7 +503,19 @@ class ApiClient {
   }) async {
     if (!_hasDiscoveredHost) await discoverActiveHost();
     try {
-      final uri = Uri.parse('${ApiConfig.baseUrl}$path');
+      final parsedUri = Uri.parse(path);
+      final baseUri = Uri.parse(ApiConfig.baseUrl);
+      final uri = parsedUri.hasScheme
+          ? parsedUri
+          : Uri.parse('${ApiConfig.baseUrl}$path');
+
+      if (uri.origin != baseUri.origin) {
+        return ApiResponse(
+          isSuccess: false,
+          errorMessage: 'Media URL host is not trusted',
+        );
+      }
+
       final response = await _client
           .put(
             uri,
@@ -485,7 +544,19 @@ class ApiClient {
   }) async {
     if (!_hasDiscoveredHost) await discoverActiveHost();
     try {
-      final uri = Uri.parse('${ApiConfig.baseUrl}$path');
+      final parsedUri = Uri.parse(path);
+      final baseUri = Uri.parse(ApiConfig.baseUrl);
+      final uri = parsedUri.hasScheme
+          ? parsedUri
+          : Uri.parse('${ApiConfig.baseUrl}$path');
+
+      if (uri.origin != baseUri.origin) {
+        return ApiResponse(
+          isSuccess: false,
+          errorMessage: 'Media URL host is not trusted',
+        );
+      }
+
       final response = await _client
           .patch(
             uri,
@@ -514,7 +585,19 @@ class ApiClient {
   }) async {
     if (!_hasDiscoveredHost) await discoverActiveHost();
     try {
-      final uri = Uri.parse('${ApiConfig.baseUrl}$path');
+      final parsedUri = Uri.parse(path);
+      final baseUri = Uri.parse(ApiConfig.baseUrl);
+      final uri = parsedUri.hasScheme
+          ? parsedUri
+          : Uri.parse('${ApiConfig.baseUrl}$path');
+
+      if (uri.origin != baseUri.origin) {
+        return ApiResponse(
+          isSuccess: false,
+          errorMessage: 'Media URL host is not trusted',
+        );
+      }
+
       final response = await _client
           .delete(
             uri,
@@ -652,6 +735,7 @@ class ApiClient {
         }
       }
       final dynamic decoded = jsonDecode(response.body);
+
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final data = decoded['data'] ?? decoded;
         return ApiResponse(
@@ -676,6 +760,158 @@ class ApiClient {
       );
     } catch (e) {
       return ApiResponse(isSuccess: false, errorMessage: 'Upload failed: $e');
+    }
+  }
+
+  Future<ApiResponse<dynamic>> uploadStoryMedia(
+    XFile file, {
+    Duration? duration,
+    String caption = '',
+    String? musicTrackId,
+    int musicStartMs = 0,
+    int? musicDurationMs,
+    int musicVolume = 100,
+    bool originalAudioEnabled = true,
+    int originalAudioVolume = 100,
+    String visibility = 'everyone',
+    List<String> allowedViewerIds = const [],
+    bool retryOn401 = true,
+  }) async {
+    if (!_hasDiscoveredHost) await discoverActiveHost();
+
+    if (!['everyone', 'matches', 'selected'].contains(visibility)) {
+      return ApiResponse(
+        isSuccess: false,
+        errorCode: 'INVALID_VISIBILITY',
+        errorMessage: 'Invalid story visibility.',
+      );
+    }
+
+    if (visibility == 'selected' && allowedViewerIds.isEmpty) {
+      return ApiResponse(
+        isSuccess: false,
+        errorCode: 'VIEWERS_REQUIRED',
+        errorMessage: 'Select at least one viewer.',
+      );
+    }
+
+    if (visibility != 'selected' && allowedViewerIds.isNotEmpty) {
+      return ApiResponse(
+        isSuccess: false,
+        errorCode: 'INVALID_VIEWERS',
+        errorMessage: 'Viewer selection is only valid for selected visibility.',
+      );
+    }
+
+    try {
+      final bytes = await file.readAsBytes();
+
+      if (bytes.length > 50 * 1024 * 1024) {
+        return ApiResponse(
+          isSuccess: false,
+          errorCode: 'FILE_TOO_LARGE',
+          errorMessage: 'Story media must be 50 MB or smaller.',
+        );
+      }
+
+      if (duration != null && duration.inMilliseconds > 40000) {
+        return ApiResponse(
+          isSuccess: false,
+          errorCode: 'STORY_TOO_LONG',
+          errorMessage: 'Story videos cannot exceed 40 seconds.',
+        );
+      }
+
+      final uri = Uri.parse('${ApiConfig.baseUrl}/stories/upload');
+      final request = http.MultipartRequest('POST', uri)
+        ..headers['Accept'] = 'application/json';
+
+      if (_accessToken != null) {
+        request.headers['Authorization'] = 'Bearer $_accessToken';
+      }
+
+      request.fields['caption'] = caption;
+      request.fields['visibility'] = visibility;
+
+      if (allowedViewerIds.isNotEmpty) {
+        request.fields['allowedViewerIds'] = jsonEncode(allowedViewerIds);
+      }
+
+      if (duration != null) {
+        request.fields['durationSeconds'] =
+            ((duration.inMilliseconds / 1000).ceil()).toString();
+      }
+      if (musicTrackId != null) {
+        request.fields['musicTrackId'] = musicTrackId;
+        request.fields['musicStartMs'] = musicStartMs.toString();
+        if (musicDurationMs != null) {
+          request.fields['musicDurationMs'] = musicDurationMs.toString();
+        }
+        request.fields['musicVolume'] = musicVolume.toString();
+      }
+      request.fields['originalAudioEnabled'] = originalAudioEnabled.toString();
+      request.fields['originalAudioVolume'] = originalAudioVolume.toString();
+
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'file',
+          bytes,
+          filename: file.name.isNotEmpty ? file.name : 'story-media',
+          contentType: _chatMediaType(file),
+        ),
+      );
+
+      final streamed = await _client
+          .send(request)
+          .timeout(const Duration(seconds: 90));
+      final response = await http.Response.fromStream(streamed);
+
+      if (response.statusCode == 401 && retryOn401) {
+        final refreshed = await _tryRefreshToken();
+        if (refreshed) {
+          return await uploadStoryMedia(
+            file,
+            duration: duration,
+            caption: caption,
+            musicTrackId: musicTrackId,
+            musicStartMs: musicStartMs,
+            musicDurationMs: musicDurationMs,
+            musicVolume: musicVolume,
+            originalAudioEnabled: originalAudioEnabled,
+            originalAudioVolume: originalAudioVolume,
+            visibility: visibility,
+            allowedViewerIds: allowedViewerIds,
+            retryOn401: false,
+          );
+        }
+      }
+
+      final dynamic decoded = jsonDecode(response.body);
+      final audioData = decoded is Map ? (decoded['data'] ?? decoded) : null;
+      if (audioData is Map) {
+      }
+
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return ApiResponse(
+          isSuccess: true,
+          data: decoded is Map ? (decoded['data'] ?? decoded) : decoded,
+        );
+      }
+
+      final error = decoded is Map ? decoded['error'] : null;
+      return ApiResponse(
+        isSuccess: false,
+        errorCode: error is Map ? error['code']?.toString() : 'UPLOAD_FAILED',
+        errorMessage: error is Map
+            ? error['message']?.toString()
+            : 'Story upload failed (${response.statusCode})',
+      );
+    } catch (e) {
+      return ApiResponse(
+        isSuccess: false,
+        errorMessage: 'Story upload failed: $e',
+      );
     }
   }
 
@@ -739,7 +975,7 @@ class ApiClient {
 
   ApiResponse<dynamic> _parseResponse(http.Response response) {
     try {
-      final dynamic body = jsonDecode(response.body);
+      final dynamic body = jsonDecode(utf8.decode(response.bodyBytes));
       if (response.statusCode >= 200 && response.statusCode < 300) {
         return ApiResponse(isSuccess: true, data: body['data'] ?? body);
       } else {
@@ -760,3 +996,6 @@ class ApiClient {
     }
   }
 }
+
+
+

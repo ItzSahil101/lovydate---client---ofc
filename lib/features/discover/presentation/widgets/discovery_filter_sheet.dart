@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -54,9 +54,9 @@ class _DiscoveryFilterSheetState extends State<DiscoveryFilterSheet> {
 
   void _resetFilters() {
     setState(() {
-      _gender = widget.initialFilters.gender != 'Everyone' ? widget.initialFilters.gender : 'Women';
-      _ageRange = const RangeValues(18, 45);
-      _maxDistanceKm = 50;
+      _gender = 'Everyone';
+      _ageRange = const RangeValues(18, 65);
+      _maxDistanceKm = 300;
       _relationshipGoal = null;
       _verifiedOnly = false;
     });
@@ -186,7 +186,7 @@ class _DiscoveryFilterSheetState extends State<DiscoveryFilterSheet> {
                           ),
                     ),
                     Text(
-                      '${_ageRange.start.round()} – ${_ageRange.end.round()}',
+                      '${_ageRange.start.round()} – ${_ageRange.end >= 65 ? 'ALL' : _ageRange.end.round()}',
                       style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         color: Color(0xFFFF6A2A),
@@ -216,7 +216,7 @@ class _DiscoveryFilterSheetState extends State<DiscoveryFilterSheet> {
                           ),
                     ),
                     Text(
-                      '${_maxDistanceKm.round()} km',
+                      _maxDistanceKm >= 300 ? 'ALL' : '${_maxDistanceKm.round()} km',
                       style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         color: Color(0xFFFF6A2A),
@@ -228,8 +228,8 @@ class _DiscoveryFilterSheetState extends State<DiscoveryFilterSheet> {
                 Slider(
                   value: _maxDistanceKm,
                   min: 5,
-                  max: 150,
-                  divisions: 29,
+                  max: 300,
+                  divisions: 59,
                   activeColor: const Color(0xFFFF6A2A),
                   inactiveColor: const Color(0xFFFFE5DA),
                   onChanged: (val) => setState(() => _maxDistanceKm = val),
@@ -311,3 +311,5 @@ class _DiscoveryFilterSheetState extends State<DiscoveryFilterSheet> {
     );
   }
 }
+
+
