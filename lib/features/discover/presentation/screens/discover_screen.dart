@@ -18,6 +18,7 @@ import '../widgets/progressive_discover_image.dart';
 import '../../models/discovery_filters.dart';
 import '../widgets/discovery_filter_sheet.dart';
 import 'compatibility_analysis_screen.dart';
+import '../../../blind_date/presentation/screens/blind_date_screen.dart';
 
 class DiscoverScreen extends StatefulWidget {
   final DiscoveryRepository? discoveryRepository;
@@ -44,6 +45,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   late final CompatibilityRepository _compatibilityRepo;
   DiscoveryFilters _filters = const DiscoveryFilters();
   List<DiscoveryCandidate> _candidates = [];
+  bool _showBlindDate = false;
   bool _isLoading = true;
   bool _hasAppliedFilters = false;
   int _currentTabIndex = 0;
@@ -629,9 +631,13 @@ class _DiscoverScreenState extends State<DiscoverScreen>
             child: Column(
               children: [
                 _buildTopBar(),
+
+                _buildDiscoverModeSwitch(),
                 const SizedBox(height: 6),
                 Expanded(
-                  child: _isLoading
+                  child: _showBlindDate
+                      ? const BlindDateScreen(isEmbedded: true)
+                      : _isLoading
                       ? const Center(
                           child: CircularProgressIndicator(
                             valueColor: AlwaysStoppedAnimation<Color>(
@@ -649,8 +655,65 @@ class _DiscoverScreenState extends State<DiscoverScreen>
           ),
 
           // In-screen interactive spotlight tour overlay
-          if (_showGuidance && hasProfiles) _buildSpotlightTourOverlay(),
+          if (!_showBlindDate && _showGuidance && hasProfiles)
+            _buildSpotlightTourOverlay(),
         ],
+      ),
+    );
+  }
+
+  Widget _buildDiscoverModeSwitch() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF1EA),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Row(
+          children: [
+            _discoverModeOption('Discover People', false),
+            _discoverModeOption('Blind Date', true),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _discoverModeOption(String label, bool blindDate) {
+    final selected = _showBlindDate == blindDate;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () {
+          if (_showBlindDate != blindDate) {
+            setState(() => _showBlindDate = blindDate);
+          }
+        },
+        onHorizontalDragEnd: (details) {
+          final velocity = details.primaryVelocity ?? 0;
+          if (velocity.abs() > 100) {
+            setState(() => _showBlindDate = velocity < 0);
+          }
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+            color: selected ? const Color(0xFFFF6A2A) : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Center(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: selected ? Colors.white : const Color(0xFF80594A),
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

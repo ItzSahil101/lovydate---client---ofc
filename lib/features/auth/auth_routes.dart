@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/navigation/app_route_names.dart';
+import '../blind_date/presentation/screens/blind_date_screen.dart';
 import '../chat/models/chat_conversation.dart';
 import '../chat/presentation/screens/chat_conversation_screen.dart';
 import '../stories/data/stories_repository.dart';
@@ -105,6 +106,8 @@ class AuthRoutes {
           const MainNavigationScreen(initialIndex: 4),
           settings,
         );
+      case AppRouteNames.blindDate:
+        return _smoothRoute(const BlindDateScreen(), settings);
       case AppRouteNames.chatConversation:
         return _smoothRoute(
           ChatConversationScreen(

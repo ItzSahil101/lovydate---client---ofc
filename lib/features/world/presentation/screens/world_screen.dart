@@ -1,18 +1,21 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../../../core/navigation/app_route_names.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/services/world_unread_service.dart';
 
 import '../../data/world_repository.dart';
+import '../../../blind_date/data/blind_date_repository.dart';
 import '../../data/world_socket_service.dart';
 import '../../models/world_message.dart';
 import '../../../profile/models/user_profile.dart';
 import '../../../profile/presentation/screens/user_profile_detail_screen.dart';
 
 class WorldScreen extends StatefulWidget {
-  const WorldScreen({super.key});
+  final bool isEmbedded;
+  const WorldScreen({super.key, this.isEmbedded = false});
 
   @override
   State<WorldScreen> createState() => _WorldScreenState();
@@ -27,6 +30,8 @@ class _WorldScreenState extends State<WorldScreen> {
   final List<WorldMessage> _messages = [];
   final Set<String> _requestedProfileIds = <String>{};
   final Map<String, String> _profileRequestIds = <String, String>{};
+  final Map<String, String> _outgoingBlindDateInvitationIds =
+      <String, String>{};
   WorldMessage? _replyingTo;
 
   bool _loading = true;
@@ -100,6 +105,7 @@ class _WorldScreenState extends State<WorldScreen> {
       });
 
       await _refreshIncomingRequestCount();
+      await _refreshOutgoingBlindDateInvitations();
 
       await _showWorldGuideIfNeeded();
 
@@ -499,6 +505,116 @@ class _WorldScreenState extends State<WorldScreen> {
         _showProfileRequestSentDialog();
       }
     } catch (e) {
+      _showMessage(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _refreshOutgoingBlindDateInvitations() async {
+    try {
+      final invitations = await BlindDateRepository().getOutgoingInvitations();
+      if (!mounted) return;
+
+      final updated = <String, String>{};
+      for (final invitation in invitations) {
+        final recipient = invitation['recipient'];
+        if (recipient is! Map) continue;
+
+        final userId = recipient['userId']?.toString() ?? '';
+        final invitationId = invitation['invitationId']?.toString() ?? '';
+        if (userId.isNotEmpty && invitationId.isNotEmpty) {
+          updated[userId] = invitationId;
+        }
+      }
+
+      setState(() {
+        _outgoingBlindDateInvitationIds
+          ..clear()
+          ..addAll(updated);
+      });
+    } catch (e) {
+      debugPrint('Unable to refresh outgoing Blind Date invitations: $e');
+    }
+  }
+
+  Future<void> _cancelBlindDateInvitation(
+    WorldMessage message,
+    String invitationId,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Cancel invitation?'),
+        content: Text(
+          'Cancel your Blind Date invitation to ${message.displayName.isEmpty ? 'this member' : message.displayName}?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Keep invitation'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Cancel invitation'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await BlindDateRepository().cancelInvitation(invitationId);
+      if (!mounted) return;
+
+      setState(() {
+        _outgoingBlindDateInvitationIds.remove(message.senderId.trim());
+      });
+      _showMessage('Blind Date invitation cancelled.');
+    } catch (e) {
+      if (!mounted) return;
+      _showMessage(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _inviteToBlindDate(WorldMessage message) async {
+    final receiverId = message.senderId.trim();
+    if (receiverId.isEmpty || message.isMine || message.isSystem) {
+      _showMessage('This member cannot be invited right now.');
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Invite to Blind Date?'),
+        content: Text(
+          'Send a voice-call invitation to ${message.displayName.isEmpty ? 'this member' : message.displayName}?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Send invite'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final invitationId = await BlindDateRepository().inviteMember(receiverId);
+      if (!mounted) return;
+
+      setState(
+        () => _outgoingBlindDateInvitationIds[receiverId] = invitationId,
+      );
+      _showMessage('Blind Date invitation sent.');
+    } catch (e) {
+      if (!mounted) return;
       _showMessage(e.toString().replaceFirst('Exception: ', ''));
     }
   }
@@ -1475,10 +1591,12 @@ class _WorldScreenState extends State<WorldScreen> {
       if (action == 'reject') {
         _showMessage('Profile request rejected.');
         await _refreshIncomingRequestCount();
+        await _refreshOutgoingBlindDateInvitations();
         return;
       }
 
       await _refreshIncomingRequestCount();
+      await _refreshOutgoingBlindDateInvitations();
       if (anonymousId.isNotEmpty) {
         await _openConsentedProfile(anonymousId);
       } else {
@@ -1593,135 +1711,165 @@ class _WorldScreenState extends State<WorldScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFFFFBF8),
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        surfaceTintColor: Colors.white,
-        actionsPadding: const EdgeInsets.only(right: 8),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Colors.black87),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Lovy World',
-              style: GoogleFonts.plusJakartaSans(
-                color: const Color(0xFF222222),
-                fontWeight: FontWeight.w800,
-                fontSize: 18,
+      appBar: widget.isEmbedded
+          ? null
+          : AppBar(
+              backgroundColor: Colors.white,
+              elevation: 0,
+              surfaceTintColor: Colors.white,
+              actionsPadding: const EdgeInsets.only(right: 8),
+              leading: IconButton(
+                icon: const Icon(
+                  Icons.arrow_back_rounded,
+                  color: Colors.black87,
+                ),
+                onPressed: () => Navigator.pop(context),
               ),
-            ),
-            Row(
-              children: [
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: _connected ? Colors.green : Colors.orange,
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Lovy World',
+                    style: GoogleFonts.plusJakartaSans(
+                      color: const Color(0xFF222222),
+                      fontWeight: FontWeight.w800,
+                      fontSize: 18,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  _connected
-                      ? "Connected ($_onlineCount online)"
-                      : "Connecting...",
-                  style: GoogleFonts.plusJakartaSans(
-                    color: Colors.grey.shade600,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
+                  Row(
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: _connected ? Colors.green : Colors.orange,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        _connected
+                            ? "Connected ($_onlineCount online)"
+                            : "Connecting...",
+                        style: GoogleFonts.plusJakartaSans(
+                          color: Colors.grey.shade600,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
+                ],
+              ),
+              actions: [
+                PopupMenuButton<String>(
+                  tooltip: 'World menu',
+                  position: PopupMenuPosition.under,
+                  offset: const Offset(0, 8),
+                  constraints: const BoxConstraints(minWidth: 255),
+                  color: Colors.white,
+                  elevation: 12,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  icon: const Icon(
+                    Icons.menu_rounded,
+                    color: Color(0xFF252525),
+                  ),
+                  onSelected: (value) {
+                    if (value == 'notifications') {
+                      _openWorldNotificationSettings();
+                    } else if (value == 'requests') {
+                      _openRequests();
+                    } else if (value == 'shared') {
+                      _openSharedProfiles();
+                    } else if (value == 'blind_date') {
+                      Navigator.pushNamed(context, AppRouteNames.blindDate);
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    PopupMenuItem<String>(
+                      value: 'notifications',
+                      height: 72,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(
+                          Icons.notifications_active_rounded,
+                          color: _orange,
+                        ),
+                        title: const Text('Notifications'),
+                        subtitle: Text(
+                          _worldNotificationsEffectivelyEnabled
+                              ? 'Currently on'
+                              : 'Currently off',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        trailing: const Icon(
+                          Icons.chevron_right_rounded,
+                          size: 20,
+                        ),
+                      ),
+                    ),
+                    PopupMenuItem<String>(
+                      value: 'requests',
+                      height: 72,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(
+                          Icons.person_search_rounded,
+                          color: _orange,
+                        ),
+                        title: const Text('Profile Requests'),
+                        subtitle: Text(
+                          _incomingRequestCount > 0
+                              ? '$_incomingRequestCount pending'
+                              : 'Manage requests',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        trailing: const Icon(
+                          Icons.chevron_right_rounded,
+                          size: 20,
+                        ),
+                      ),
+                    ),
+                    const PopupMenuItem<String>(
+                      value: 'blind_date',
+                      height: 72,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.call_rounded, color: _orange),
+                        title: Text('Blind Date'),
+                        subtitle: Text(
+                          'Meet people through voice calls',
+                          style: TextStyle(fontSize: 11),
+                        ),
+                        trailing: Icon(Icons.chevron_right_rounded, size: 20),
+                      ),
+                    ),
+                    const PopupMenuItem<String>(
+                      value: 'shared',
+                      height: 68,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.people_alt_rounded, color: _orange),
+                        title: Text('Shared Profiles'),
+                        subtitle: Text(
+                          'Mutually shared profiles',
+                          style: TextStyle(fontSize: 11),
+                        ),
+                        trailing: Icon(Icons.chevron_right_rounded, size: 20),
+                      ),
+                    ),
+                  ],
                 ),
+                if (!_connected)
+                  IconButton(
+                    tooltip: 'Reconnect',
+                    onPressed: _initialize,
+                    icon: const Icon(Icons.refresh_rounded),
+                  ),
               ],
             ),
-          ],
-        ),
-        actions: [
-          PopupMenuButton<String>(
-            tooltip: 'World menu',
-            position: PopupMenuPosition.under,
-            offset: const Offset(0, 8),
-            constraints: const BoxConstraints(minWidth: 255),
-            color: Colors.white,
-            elevation: 12,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-            ),
-            icon: const Icon(Icons.menu_rounded, color: Color(0xFF252525)),
-            onSelected: (value) {
-              if (value == 'notifications') {
-                _openWorldNotificationSettings();
-              } else if (value == 'requests') {
-                _openRequests();
-              } else if (value == 'shared') {
-                _openSharedProfiles();
-              }
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem<String>(
-                value: 'notifications',
-                height: 72,
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(
-                    Icons.notifications_active_rounded,
-                    color: _orange,
-                  ),
-                  title: const Text('Notifications'),
-                  subtitle: Text(
-                    _worldNotificationsEffectivelyEnabled
-                        ? 'Currently on'
-                        : 'Currently off',
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-                ),
-              ),
-              PopupMenuItem<String>(
-                value: 'requests',
-                height: 72,
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(
-                    Icons.person_search_rounded,
-                    color: _orange,
-                  ),
-                  title: const Text('Profile Requests'),
-                  subtitle: Text(
-                    _incomingRequestCount > 0
-                        ? '$_incomingRequestCount pending'
-                        : 'Manage requests',
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-                ),
-              ),
-              const PopupMenuItem<String>(
-                value: 'shared',
-                height: 68,
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.people_alt_rounded, color: _orange),
-                  title: Text('Shared Profiles'),
-                  subtitle: Text(
-                    'Mutually shared profiles',
-                    style: TextStyle(fontSize: 11),
-                  ),
-                  trailing: Icon(Icons.chevron_right_rounded, size: 20),
-                ),
-              ),
-            ],
-          ),
-          if (!_connected)
-            IconButton(
-              tooltip: 'Reconnect',
-              onPressed: _initialize,
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-        ],
-      ),
       body: Column(
         children: [
           Container(
@@ -1801,9 +1949,7 @@ class _WorldScreenState extends State<WorldScreen> {
               const SizedBox(height: 12),
               Wrap(
                 spacing: 18,
-                children: ['❤️', '😂', '😍', '😮', '👏'].map((
-                  emoji,
-                ) {
+                children: ['❤️', '😂', '😍', '😮', '👏'].map((emoji) {
                   return InkWell(
                     onTap: () {
                       Navigator.pop(sheetContext);
@@ -2078,6 +2224,19 @@ class _WorldScreenState extends State<WorldScreen> {
                                 message.requestStatus != 'sent' &&
                                 message.requestStatus != 'received') {
                               _requestProfile(message.anonymousId);
+                            } else if (value == 'invite') {
+                              _inviteToBlindDate(message);
+                            } else if (value == 'cancel_invite') {
+                              final invitationId =
+                                  _outgoingBlindDateInvitationIds[message
+                                      .senderId
+                                      .trim()];
+                              if (invitationId != null) {
+                                _cancelBlindDateInvitation(
+                                  message,
+                                  invitationId,
+                                );
+                              }
                             } else if (value == 'report') {
                               _reportMember(message.anonymousId);
                             }
@@ -2107,6 +2266,38 @@ class _WorldScreenState extends State<WorldScreen> {
                                       : alreadyRequested
                                       ? 'Request sent'
                                       : 'Request profile',
+                                ),
+                              ),
+                              PopupMenuItem<String>(
+                                value:
+                                    _outgoingBlindDateInvitationIds.containsKey(
+                                      message.senderId.trim(),
+                                    )
+                                    ? 'cancel_invite'
+                                    : 'invite',
+                                enabled: message.senderId.trim().isNotEmpty,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _outgoingBlindDateInvitationIds
+                                              .containsKey(
+                                                message.senderId.trim(),
+                                              )
+                                          ? Icons.cancel_outlined
+                                          : Icons.call_rounded,
+                                      size: 18,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      _outgoingBlindDateInvitationIds
+                                              .containsKey(
+                                                message.senderId.trim(),
+                                              )
+                                          ? 'Cancel invitation'
+                                          : 'Invite to Blind Date',
+                                    ),
+                                  ],
                                 ),
                               ),
                               const PopupMenuItem<String>(

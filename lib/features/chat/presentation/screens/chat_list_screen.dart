@@ -42,6 +42,7 @@ class _ChatListScreenState extends State<ChatListScreen>
   List<ChatConversation> _conversations = [];
   final StoriesRepository _storiesRepo = StoriesRepository();
   List<StoryUser> _storyUsers = [];
+  bool _showWorld = false;
   bool _isLoading = true;
   String _searchQuery = '';
   StreamSubscription<AppEvent>? _eventSubscription;
@@ -217,37 +218,41 @@ class _ChatListScreenState extends State<ChatListScreen>
         child: Column(
           children: [
             _buildTopBar(),
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.lg,
-                vertical: 8,
-              ),
-              child: TextField(
-                onChanged: (val) => setState(() => _searchQuery = val),
-                decoration: InputDecoration(
-                  hintText: 'Search chats...',
-                  hintStyle: const TextStyle(
-                    color: Color(0xFF8E8E93),
-                    fontSize: 14,
-                  ),
-                  prefixIcon: const Icon(
-                    Icons.search_rounded,
-                    color: Color(0xFFFF6A2A),
-                    size: 22,
-                  ),
-                  filled: true,
-                  fillColor: const Color(0xFFFBF6F2),
-                  contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(18),
-                    borderSide: BorderSide.none,
+
+            _buildChatModeSwitch(),
+            if (!_showWorld)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.lg,
+                  vertical: 8,
+                ),
+                child: TextField(
+                  onChanged: (val) => setState(() => _searchQuery = val),
+                  decoration: InputDecoration(
+                    hintText: 'Search chats...',
+                    hintStyle: const TextStyle(
+                      color: Color(0xFF8E8E93),
+                      fontSize: 14,
+                    ),
+                    prefixIcon: const Icon(
+                      Icons.search_rounded,
+                      color: Color(0xFFFF6A2A),
+                      size: 22,
+                    ),
+                    filled: true,
+                    fillColor: const Color(0xFFFBF6F2),
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      borderSide: BorderSide.none,
+                    ),
                   ),
                 ),
               ),
-            ),
-            _buildWorldEntryCard(),
             Expanded(
-              child: _isLoading
+              child: _showWorld
+                  ? const WorldScreen(isEmbedded: true)
+                  : _isLoading
                   ? const Center(
                       child: CircularProgressIndicator(
                         valueColor: AlwaysStoppedAnimation<Color>(
@@ -285,71 +290,73 @@ class _ChatListScreenState extends State<ChatListScreen>
     );
   }
 
-  Widget _buildWorldEntryCard() {
+  Widget _buildChatModeSwitch() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-      child: Material(
-        color: const Color(0xFFFFF1E9),
-        borderRadius: BorderRadius.circular(17),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(17),
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const WorldScreen()),
-            );
-          },
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(17),
-              border: Border.all(color: const Color(0xFFFFE0D0)),
-            ),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF7F1ED),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Row(
+          children: [
+            _chatModeOption('Chats', false),
+            _chatModeOption('Lovy World', true),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _chatModeOption(String label, bool world) {
+    final selected = _showWorld == world;
+
+    return Expanded(
+      child: GestureDetector(
+        onTap: () {
+          if (_showWorld != world) {
+            setState(() => _showWorld = world);
+          }
+        },
+        onHorizontalDragEnd: (details) {
+          final velocity = details.primaryVelocity ?? 0;
+          if (velocity.abs() > 100) {
+            setState(() => _showWorld = velocity < 0);
+          }
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 8),
+          decoration: BoxDecoration(
+            color: selected ? const Color(0xFFFF6A2A) : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: const Color(0xFFFF6A2A).withValues(alpha: 0.18),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Center(
             child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  width: 43,
-                  height: 43,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFF6A2A),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.public_rounded,
-                    color: Colors.white,
-                    size: 23,
+                Text(
+                  label,
+                  style: GoogleFonts.plusJakartaSans(
+                    color: selected ? Colors.white : const Color(0xFF81766F),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Lovy World',
-                        style: GoogleFonts.plusJakartaSans(
-                          color: AppColors.lovyText,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'One world. One chat. Stay anonymous.',
-                        style: GoogleFonts.plusJakartaSans(
-                          color: AppColors.lovyMuted,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const WorldUnreadBadge(),
-                const SizedBox(width: 8),
-                const Icon(
-                  Icons.arrow_forward_ios_rounded,
-                  color: Color(0xFFFF6A2A),
-                  size: 16,
-                ),
+                if (world) ...[
+                  const SizedBox(width: 6),
+                  const WorldUnreadBadge(compact: true),
+                ],
               ],
             ),
           ),

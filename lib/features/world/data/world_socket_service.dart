@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:socket_io_client/socket_io_client.dart' as socket_io;
 
 import '../../../core/network/api_client.dart';
@@ -5,6 +6,11 @@ import '../../../core/network/api_config.dart';
 
 class WorldSocketService {
   static socket_io.Socket? _socket;
+  static final StreamController<Map<String, dynamic>> _blindDateController =
+      StreamController<Map<String, dynamic>>.broadcast();
+
+  Stream<Map<String, dynamic>> get blindDateEvents =>
+      _blindDateController.stream;
 
   bool get isConnected => _socket?.connected ?? false;
 
@@ -81,6 +87,26 @@ class WorldSocketService {
       onError(message ?? 'World connection error.');
     });
 
+    const blindDateEventNames = [
+      'blind-date:invitation',
+      'blind-date:invitation-rejected',
+      'blind-date:invitation-accepted',
+      'blind-date:invitation-cancelled',
+      'blind-date:matched',
+      'blind-date:accepted',
+      'blind-date:acceptance-updated',
+      'blind-date:partner-accepted',
+      'blind-date:ended',
+      'blind-date:message',
+      'blind-date:profile-request',
+      'blind-date:signal',
+    ];
+
+    for (final eventName in blindDateEventNames) {
+      socket.on(eventName, (data) {
+        _blindDateController.add({'event': eventName, 'data': data});
+      });
+    }
     socket.onConnectError((_) {
       onError('Could not connect to World. Retrying...');
     });
@@ -117,6 +143,13 @@ class WorldSocketService {
       throw StateError('World is not connected.');
     }
     _socket!.emit('unsend:world-message', {'messageId': messageId});
+  }
+
+  void emitBlindDateEvent(String event, Map<String, dynamic> payload) {
+    if (!isConnected) {
+      throw StateError('World connection is not active.');
+    }
+    _socket!.emit(event, payload);
   }
 
   void disconnect() {
